@@ -46,32 +46,29 @@ priv fn setup_dt_sim(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
         id += 1u32
         h += 1u8
     }
-    // oak_branch & stripped_oak_branch (r=1..8, all 64 conn masks)
+    // oak_branch & stripped_oak_branch (canonical r=1..8)
     let r: u8 = 1u8
     while r <= 8u8 {
-        let m: u8 = 0u8
-        while m < 64u8 {
-            marrow.sim_register_block_state(sim, id, format_branch_state(FAM_OAK, 0u8, r, m, false, 0u8), r == 1u8 && m == 0u8, marrow.BLOCK_KNOWN, 2.0f32, full)
-            id += 1u32
-            if r >= 5u8 && (m == 0u8 || m == 1u8 || m == 2u8 || m == 3u8) {
-                marrow.sim_register_block_state(sim, id, format_branch_state(FAM_OAK, 1u8, r, m, false, 0u8), false, marrow.BLOCK_KNOWN, 2.0f32, full)
-                id += 1u32
-            }
-            m += 1u8
-        }
+        marrow.sim_register_block_state(sim, id, format_branch_state(FAM_OAK, 0u8, r, 0u8, false, 0u8), r == 1u8, marrow.BLOCK_KNOWN, 2.0f32, full)
+        id += 1u32
+        marrow.sim_register_block_state(sim, id, format_branch_state(FAM_OAK, 1u8, r, 0u8, false, 0u8), false, marrow.BLOCK_KNOWN, 2.0f32, full)
+        id += 1u32
         r += 1u8
     }
-    // spruce_branch (r=1..4, mask 0..3) for Mega potion test
+    // spruce_branch (r=1..4) for Mega potion test
     let sr: u8 = 1u8
     while sr <= 4u8 {
-        let sm: u8 = 0u8
-        while sm < 4u8 {
-            marrow.sim_register_block_state(sim, id, format_branch_state(FAM_SPRUCE, 0u8, sr, sm, false, 0u8), sr == 1u8 && sm == 0u8, marrow.BLOCK_KNOWN, 2.0f32, full)
-            id += 1u32
-            sm += 1u8
-        }
+        marrow.sim_register_block_state(sim, id, format_branch_state(FAM_SPRUCE, 0u8, sr, 0u8, false, 0u8), sr == 1u8, marrow.BLOCK_KNOWN, 2.0f32, full)
+        id += 1u32
         sr += 1u8
     }
+    // pale_oak_branch, resin_pale_oak_branch, and pale_oak_creaking_heart_branch (r=6) for BEV_CREAKING_HURT test
+    marrow.sim_register_block_state(sim, id, format_branch_state(FAM_PALE_OAK, 0u8, 6u8, 0u8, false, 0u8), true, marrow.BLOCK_KNOWN, 2.0f32, full)
+    id += 1u32
+    marrow.sim_register_block_state(sim, id, format_branch_state(FAM_PALE_OAK, 2u8, 6u8, 0u8, false, 0u8), true, marrow.BLOCK_KNOWN, 2.0f32, full)
+    id += 1u32
+    marrow.sim_register_block_state(sim, id, format_branch_state(FAM_PALE_OAK, 3u8, 6u8, 0u8, false, 2u8 << 2u8), true, marrow.BLOCK_KNOWN, 10.0f32, full)
+    id += 1u32
     marrow.sim_set_chunk_loaded(sim, 0i32, 0i32, 0i32, true)
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
         st.viewport_w = 640i32
@@ -281,4 +278,66 @@ priv fn sim_step_potions(mut st: LiveState) needs { marrow.WorldRead, marrow.Wor
             assert st.store.effectors.len() == 1u64
             // Duplicate Burgeoning rejected.
             assert !apply_dendro_potion(mut st.cache, mut st.store, 0i32, pos3(10i32, 64i32, 10i32), POTION_BURGEONING)
+}
+
+test "sim_canopy_crash_creaking_resin_and_queued_drop_retry" {
+    let sim = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    setup_dt_sim(sim)
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+        // 1. Canopy crash (BEV_FALL_ON): 10-block fall onto 2 stacked oak_leaves crushes them & scales fallDistance by 0.66x/layer.
+        let .Some(leaf_sid) = marrow.WorldRead.block_state_id(format_leaves_state(LV_OAK, 4u8, false, false)) else { assert false; return }
+        marrow.WorldWrite.set_block(0i32, 4i32, 70i32, 4i32, leaf_sid)
+        marrow.WorldWrite.set_block(0i32, 4i32, 69i32, 4i32, leaf_sid)
+        let fo: marrow.BlockHookEvent = marrow.block_hook_event_empty()
+        fo.kind = marrow.BEV_FALL_ON
+        fo.flags = marrow.BEV_FLAG_LIVING | marrow.BEV_FLAG_PLAYER
+        fo.dim = 0i32
+        fo.x = 4i32
+        fo.y = 70i32
+        fo.z = 4i32
+        fo.state = leaf_sid
+        fo.src_x = 10_000i32
+        fo.src_z = (10.0f32).to_bits().to_i32()
+        marrow.sim_set_block_event(sim, .Some(fo))
+        on_block_event()
+        let .Some(rep) = marrow.sim_take_block_event_reply(sim) else { assert false; return }
+        assert (rep.flags & (marrow.BEV_REPLY_CANCEL | marrow.BEV_REPLY_SET_FALL_DIST)) == (marrow.BEV_REPLY_CANCEL | marrow.BEV_REPLY_SET_FALL_DIST)
+        assert rep.damage < 6000u32 && rep.damage > 2000u32
+        assert marrow.WorldRead.get_block(0i32, 4i32, 70i32, 4i32) == 0u32
+        assert marrow.WorldRead.get_block(0i32, 4i32, 69i32, 4i32) == 0u32
+
+        // 2. BEV_CREAKING_HURT spreads at most 1 resin_pale_oak_branch per tick on player-blamed hits.
+        let .Some(po_sid) = marrow.WorldRead.block_state_id(format_branch_state(FAM_PALE_OAK, 0u8, 6u8, 0u8, false, 0u8)) else { assert false; return }
+        let .Some(rs_sid) = marrow.WorldRead.block_state_id(format_branch_state(FAM_PALE_OAK, 2u8, 6u8, 0u8, false, 0u8)) else { assert false; return }
+        let .Some(ch_sid) = marrow.WorldRead.block_state_id(format_branch_state(FAM_PALE_OAK, 3u8, 6u8, 0u8, false, 2u8 << 2u8)) else { assert false; return }
+        marrow.WorldWrite.set_block(0i32, 6i32, 64i32, 6i32, po_sid)
+        marrow.WorldWrite.set_block(0i32, 6i32, 65i32, 6i32, ch_sid)
+        marrow.WorldWrite.set_block(0i32, 6i32, 66i32, 6i32, po_sid)
+        sim_set_tick(sim, 100u64)
+        let hev: marrow.BlockHookEvent = marrow.block_hook_event_empty()
+        hev.kind = marrow.BEV_CREAKING_HURT
+        hev.aux = 1u8
+        hev.dim = 0i32
+        hev.x = 6i32
+        hev.y = 65i32
+        hev.z = 6i32
+        hev.state = ch_sid
+        marrow.sim_set_block_event(sim, .Some(hev))
+        on_block_event()
+        // Same-tick second hit must NOT spread a second resin branch.
+        marrow.sim_set_block_event(sim, .Some(hev))
+        on_block_event()
+        let r_cnt: u32 = (if marrow.WorldRead.get_block(0i32, 6i32, 64i32, 6i32) == rs_sid { 1u32 } else { 0u32 })
+            + (if marrow.WorldRead.get_block(0i32, 6i32, 66i32, 6i32) == rs_sid { 1u32 } else { 0u32 })
+        assert r_cnt == 1u32
+
+        // 3. Policies apply + queued drops retry cleanly on server tick + META_ID_INVALID drop rejected.
+        assert drop_items_split(0i32, block_center(pos3(6i32, 64i32, 6i32)), dt_hash("staff"), 1u32, marrow.META_ID_INVALID) == 1u32
+        sim_set_tick(sim, 101u64)
+        on_server_tick()
+        on_shutdown()
+    }
 }

@@ -6,7 +6,7 @@ Mod {
     version: "0.0.1"
     description: "Trees that grow progressively from seed to maturity, with branching trunks, cellular-automata canopies, JoCode Woodland Staff, Dendro Potions, and animated falling trees. Unofficial Marrow port of DynamicTreesTeam/DynamicTrees (1.8.0)."
     side: .Both
-    sdk: "^0.3.8"
+    sdk: "^0.3.9"
     mc: ["26.4.1"]
     license: "MIT"
     icon: "assets/dynamictrees/icon.png"

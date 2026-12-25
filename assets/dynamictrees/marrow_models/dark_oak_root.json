@@ -1,0 +1,25 @@
+{
+  "type": "marrow:connected_radius",
+  "block": "dynamictrees:dark_oak_root",
+  "mode": "surface_root",
+  "radius_property": "radius",
+  "default_radius": 1,
+  "max_radius": 8,
+  "sleeve_max_radius": 8,
+  "height_scale": 1,
+  "bark": "minecraft:block/dark_oak_log",
+  "rings": "minecraft:block/dark_oak_log_top",
+  "ambient_occlusion": true,
+  "tint_index": -1,
+  "rings_tint_index": -1,
+  "light_emission": 0,
+  "connect_group": "dynamictrees:dark_oak",
+  "connect_blocks": {
+    "horizontal": [
+      {
+        "block": "dynamictrees:trunk_shell",
+        "radius": 8
+      }
+    ]
+  }
+}

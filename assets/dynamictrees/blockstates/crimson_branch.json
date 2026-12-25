@@ -1,630 +1,76 @@
 {
-  "multipart": [
-    {
-      "when": {
-        "radius": "1"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r1"
-      }
+  "variants": {
+    "radius=1": {
+      "model": "dynamictrees:block/branch/crimson_core_r1"
     },
-    {
-      "when": {
-        "radius": "2"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r2"
-      }
+    "radius=2": {
+      "model": "dynamictrees:block/branch/crimson_core_r2"
     },
-    {
-      "when": {
-        "radius": "3"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r3"
-      }
+    "radius=3": {
+      "model": "dynamictrees:block/branch/crimson_core_r3"
     },
-    {
-      "when": {
-        "radius": "4"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r4"
-      }
+    "radius=4": {
+      "model": "dynamictrees:block/branch/crimson_core_r4"
     },
-    {
-      "when": {
-        "radius": "5"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r5"
-      }
+    "radius=5": {
+      "model": "dynamictrees:block/branch/crimson_core_r5"
     },
-    {
-      "when": {
-        "radius": "6"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r6"
-      }
+    "radius=6": {
+      "model": "dynamictrees:block/branch/crimson_core_r6"
     },
-    {
-      "when": {
-        "radius": "7"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r7"
-      }
+    "radius=7": {
+      "model": "dynamictrees:block/branch/crimson_core_r7"
     },
-    {
-      "when": {
-        "radius": "8"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r8"
-      }
+    "radius=8": {
+      "model": "dynamictrees:block/branch/crimson_core_r8"
     },
-    {
-      "when": {
-        "radius": "9"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r9"
-      }
+    "radius=9": {
+      "model": "dynamictrees:block/branch/crimson_core_r9"
     },
-    {
-      "when": {
-        "radius": "10"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r10"
-      }
+    "radius=10": {
+      "model": "dynamictrees:block/branch/crimson_core_r10"
     },
-    {
-      "when": {
-        "radius": "11"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r11"
-      }
+    "radius=11": {
+      "model": "dynamictrees:block/branch/crimson_core_r11"
     },
-    {
-      "when": {
-        "radius": "12"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r12"
-      }
+    "radius=12": {
+      "model": "dynamictrees:block/branch/crimson_core_r12"
     },
-    {
-      "when": {
-        "radius": "13"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r13"
-      }
+    "radius=13": {
+      "model": "dynamictrees:block/branch/crimson_core_r13"
     },
-    {
-      "when": {
-        "radius": "14"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r14"
-      }
+    "radius=14": {
+      "model": "dynamictrees:block/branch/crimson_core_r14"
     },
-    {
-      "when": {
-        "radius": "15"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r15"
-      }
+    "radius=15": {
+      "model": "dynamictrees:block/branch/crimson_core_r15"
     },
-    {
-      "when": {
-        "radius": "16"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r16"
-      }
+    "radius=16": {
+      "model": "dynamictrees:block/branch/crimson_core_r16"
     },
-    {
-      "when": {
-        "radius": "17"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r17"
-      }
+    "radius=17": {
+      "model": "dynamictrees:block/branch/crimson_core_r17"
     },
-    {
-      "when": {
-        "radius": "18"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r18"
-      }
+    "radius=18": {
+      "model": "dynamictrees:block/branch/crimson_core_r18"
     },
-    {
-      "when": {
-        "radius": "19"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r19"
-      }
+    "radius=19": {
+      "model": "dynamictrees:block/branch/crimson_core_r19"
     },
-    {
-      "when": {
-        "radius": "20"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r20"
-      }
+    "radius=20": {
+      "model": "dynamictrees:block/branch/crimson_core_r20"
     },
-    {
-      "when": {
-        "radius": "21"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r21"
-      }
+    "radius=21": {
+      "model": "dynamictrees:block/branch/crimson_core_r21"
     },
-    {
-      "when": {
-        "radius": "22"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r22"
-      }
+    "radius=22": {
+      "model": "dynamictrees:block/branch/crimson_core_r22"
     },
-    {
-      "when": {
-        "radius": "23"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r23"
-      }
+    "radius=23": {
+      "model": "dynamictrees:block/branch/crimson_core_r23"
     },
-    {
-      "when": {
-        "radius": "24"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_core_r24"
-      }
-    },
-    {
-      "when": {
-        "radius": "1",
-        "up": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r1"
-      }
-    },
-    {
-      "when": {
-        "radius": "1",
-        "down": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r1",
-        "x": 180
-      }
-    },
-    {
-      "when": {
-        "radius": "1",
-        "north": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r1",
-        "x": 90
-      }
-    },
-    {
-      "when": {
-        "radius": "1",
-        "east": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r1",
-        "x": 90,
-        "y": 90
-      }
-    },
-    {
-      "when": {
-        "radius": "1",
-        "south": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r1",
-        "x": 90,
-        "y": 180
-      }
-    },
-    {
-      "when": {
-        "radius": "1",
-        "west": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r1",
-        "x": 90,
-        "y": 270
-      }
-    },
-    {
-      "when": {
-        "radius": "2",
-        "up": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r2"
-      }
-    },
-    {
-      "when": {
-        "radius": "2",
-        "down": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r2",
-        "x": 180
-      }
-    },
-    {
-      "when": {
-        "radius": "2",
-        "north": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r2",
-        "x": 90
-      }
-    },
-    {
-      "when": {
-        "radius": "2",
-        "east": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r2",
-        "x": 90,
-        "y": 90
-      }
-    },
-    {
-      "when": {
-        "radius": "2",
-        "south": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r2",
-        "x": 90,
-        "y": 180
-      }
-    },
-    {
-      "when": {
-        "radius": "2",
-        "west": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r2",
-        "x": 90,
-        "y": 270
-      }
-    },
-    {
-      "when": {
-        "radius": "3",
-        "up": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r3"
-      }
-    },
-    {
-      "when": {
-        "radius": "3",
-        "down": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r3",
-        "x": 180
-      }
-    },
-    {
-      "when": {
-        "radius": "3",
-        "north": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r3",
-        "x": 90
-      }
-    },
-    {
-      "when": {
-        "radius": "3",
-        "east": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r3",
-        "x": 90,
-        "y": 90
-      }
-    },
-    {
-      "when": {
-        "radius": "3",
-        "south": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r3",
-        "x": 90,
-        "y": 180
-      }
-    },
-    {
-      "when": {
-        "radius": "3",
-        "west": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r3",
-        "x": 90,
-        "y": 270
-      }
-    },
-    {
-      "when": {
-        "radius": "4",
-        "up": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r4"
-      }
-    },
-    {
-      "when": {
-        "radius": "4",
-        "down": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r4",
-        "x": 180
-      }
-    },
-    {
-      "when": {
-        "radius": "4",
-        "north": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r4",
-        "x": 90
-      }
-    },
-    {
-      "when": {
-        "radius": "4",
-        "east": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r4",
-        "x": 90,
-        "y": 90
-      }
-    },
-    {
-      "when": {
-        "radius": "4",
-        "south": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r4",
-        "x": 90,
-        "y": 180
-      }
-    },
-    {
-      "when": {
-        "radius": "4",
-        "west": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r4",
-        "x": 90,
-        "y": 270
-      }
-    },
-    {
-      "when": {
-        "radius": "5",
-        "up": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r5"
-      }
-    },
-    {
-      "when": {
-        "radius": "5",
-        "down": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r5",
-        "x": 180
-      }
-    },
-    {
-      "when": {
-        "radius": "5",
-        "north": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r5",
-        "x": 90
-      }
-    },
-    {
-      "when": {
-        "radius": "5",
-        "east": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r5",
-        "x": 90,
-        "y": 90
-      }
-    },
-    {
-      "when": {
-        "radius": "5",
-        "south": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r5",
-        "x": 90,
-        "y": 180
-      }
-    },
-    {
-      "when": {
-        "radius": "5",
-        "west": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r5",
-        "x": 90,
-        "y": 270
-      }
-    },
-    {
-      "when": {
-        "radius": "6",
-        "up": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r6"
-      }
-    },
-    {
-      "when": {
-        "radius": "6",
-        "down": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r6",
-        "x": 180
-      }
-    },
-    {
-      "when": {
-        "radius": "6",
-        "north": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r6",
-        "x": 90
-      }
-    },
-    {
-      "when": {
-        "radius": "6",
-        "east": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r6",
-        "x": 90,
-        "y": 90
-      }
-    },
-    {
-      "when": {
-        "radius": "6",
-        "south": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r6",
-        "x": 90,
-        "y": 180
-      }
-    },
-    {
-      "when": {
-        "radius": "6",
-        "west": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r6",
-        "x": 90,
-        "y": 270
-      }
-    },
-    {
-      "when": {
-        "radius": "7",
-        "up": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r7"
-      }
-    },
-    {
-      "when": {
-        "radius": "7",
-        "down": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r7",
-        "x": 180
-      }
-    },
-    {
-      "when": {
-        "radius": "7",
-        "north": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r7",
-        "x": 90
-      }
-    },
-    {
-      "when": {
-        "radius": "7",
-        "east": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r7",
-        "x": 90,
-        "y": 90
-      }
-    },
-    {
-      "when": {
-        "radius": "7",
-        "south": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r7",
-        "x": 90,
-        "y": 180
-      }
-    },
-    {
-      "when": {
-        "radius": "7",
-        "west": "true"
-      },
-      "apply": {
-        "model": "dynamictrees:block/branch/crimson_sleeve_r7",
-        "x": 90,
-        "y": 270
-      }
+    "radius=24": {
+      "model": "dynamictrees:block/branch/crimson_core_r24"
     }
-  ]
+  }
 }

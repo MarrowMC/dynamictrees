@@ -1,0 +1,165 @@
+{
+  "sources": [
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/acacia_log_top",
+      "sprite": "dynamictrees:block/acacia_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/stripped_acacia_log_top",
+      "sprite": "dynamictrees:block/stripped_acacia_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/birch_log_top",
+      "sprite": "dynamictrees:block/birch_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/stripped_birch_log_top",
+      "sprite": "dynamictrees:block/stripped_birch_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/cherry_log_top",
+      "sprite": "dynamictrees:block/cherry_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/stripped_cherry_log_top",
+      "sprite": "dynamictrees:block/stripped_cherry_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/crimson_stem_top",
+      "sprite": "dynamictrees:block/crimson_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/stripped_crimson_stem_top",
+      "sprite": "dynamictrees:block/stripped_crimson_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/dark_oak_log_top",
+      "sprite": "dynamictrees:block/dark_oak_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/stripped_dark_oak_log_top",
+      "sprite": "dynamictrees:block/stripped_dark_oak_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/jungle_log_top",
+      "sprite": "dynamictrees:block/jungle_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/stripped_jungle_log_top",
+      "sprite": "dynamictrees:block/stripped_jungle_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/mangrove_log_top",
+      "sprite": "dynamictrees:block/mangrove_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/stripped_mangrove_log_top",
+      "sprite": "dynamictrees:block/stripped_mangrove_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/oak_log_top",
+      "sprite": "dynamictrees:block/oak_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/stripped_oak_log_top",
+      "sprite": "dynamictrees:block/stripped_oak_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/pale_oak_log_top",
+      "sprite": "dynamictrees:block/pale_oak_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/stripped_pale_oak_log_top",
+      "sprite": "dynamictrees:block/stripped_pale_oak_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/spruce_log_top",
+      "sprite": "dynamictrees:block/spruce_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/stripped_spruce_log_top",
+      "sprite": "dynamictrees:block/stripped_spruce_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/warped_stem_top",
+      "sprite": "dynamictrees:block/warped_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/stripped_warped_stem_top",
+      "sprite": "dynamictrees:block/stripped_warped_branch_rings_thick",
+      "scale": 3,
+      "border": 0
+    },
+    {
+      "type": "marrow:concentric_rings",
+      "source": "minecraft:block/creaking_heart_top",
+      "sprite": "dynamictrees:block/creaking_heart_rings_thick",
+      "scale": 3,
+      "border": 0
+    }
+  ]
+}

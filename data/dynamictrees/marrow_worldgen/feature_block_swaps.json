@@ -1,0 +1,19 @@
+{
+  "entries": [
+    {
+      "features": [
+        "minecraft:crimson_forest_vegetation*",
+        "minecraft:warped_forest_vegetation*",
+        "minecraft:nylium_bonemeal"
+      ],
+      "swaps": {
+        "minecraft:crimson_fungus": "dynamictrees:crimson_sapling",
+        "minecraft:warped_fungus": "dynamictrees:warped_sapling"
+      },
+      "dimensions_blacklist": [],
+      "dimensions_blacklist_config_key": "dynamictrees.dimensionsBlacklist",
+      "config_key": "dynamictrees.replaceNyliumFungi",
+      "config_default": true
+    }
+  ]
+}

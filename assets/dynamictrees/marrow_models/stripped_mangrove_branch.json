@@ -1,0 +1,39 @@
+{
+  "type": "marrow:connected_radius",
+  "block": "dynamictrees:stripped_mangrove_branch",
+  "mode": "branch",
+  "radius_property": "radius",
+  "default_radius": 1,
+  "max_radius": 8,
+  "sleeve_max_radius": 8,
+  "bark": "minecraft:block/stripped_mangrove_log",
+  "rings": "minecraft:block/stripped_mangrove_log_top",
+  "thick_rings": "dynamictrees:block/stripped_mangrove_branch_rings_thick",
+  "thick_rings_scale": 3,
+  "ambient_occlusion": true,
+  "tint_index": -1,
+  "rings_tint_index": -1,
+  "light_emission": 0,
+  "connect_group": "dynamictrees:mangrove",
+  "connect_blocks": {
+    "down": [
+      "dynamictrees:rooty_*",
+      {
+        "block": "minecraft:bee_nest",
+        "radius": 8
+      },
+      {
+        "block": "minecraft:shroomlight",
+        "radius": 8
+      },
+      {
+        "block": "dynamictrees:mangrove_roots",
+        "radius": 8
+      },
+      {
+        "block": "dynamictrees:mossy_mangrove_roots",
+        "radius": 8
+      }
+    ]
+  }
+}

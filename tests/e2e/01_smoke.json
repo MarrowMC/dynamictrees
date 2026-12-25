@@ -1,8 +1,8 @@
 {
   "version": 1,
   "id": "01_smoke",
-  "title": "Dynamic Trees 26.4.1 Full Working-Slice E2E, Falling Tree, Audio, UI & Reload (1280x720)",
-  "description": "Verifies 13-tree JoCode showcase grove, branch thickness and 6-way connectivity, potted saplings, fruit/pod/thick/creaking/resin blocks, 24-item creative tab with 4 tinted DendroPotions, survival seed planting/bonemeal/growpulse/dirt_bucket/axe-strip, side-branch pruning, animated 3D FallingTreeEntity with SFX and exact drops, /dt Brigadier commands, 4-tab native ConfigScreen, and DTS1 save/quit/relaunch persistence.",
+  "title": "Dynamic Trees 26.4.1 Full-Parity E2E, Tints, Connected Radius, Creaking, Falling Tree, Audio & Reload (1280x720)",
+  "description": "Verifies 15-tree JoCode showcase grove, marrow:connected_radius branches and 48x48 marrow:concentric_rings, stepped surface roots, MBTN foliage/sapling/potted/rooty tints and Gpu.set_block_tint_layer_batch, 24-item creative tab, survival planting/bonemeal/dirt_bucket/axe-strip, waterlog cap, mangrove_roots plant support, canopy crash BEV_FALL_ON, pruning, animated 3D FallingTreeEntity with MIN_LIGHT and SFX, Pale Oak Creaking Heart entity_bind_home and BEV_CREAKING_HURT resin spread, /dt commands, 4-tab ConfigScreen, and DTS1 v2 relaunch persistence.",
   "mods": [
     "dynamictrees"
   ],
@@ -21,7 +21,10 @@
     "Command failed (result=0): /",
     "Command failed (result=0): fill ",
     "Command failed (result=0): setblock ",
-    "Command failed (result=0): save-all"
+    "Command failed (result=0): save-all",
+    "Command failed (result=0): execute ",
+    "Command failed (result=0): kill ",
+    "Command failed (result=0): effect "
   ],
   "seed": "0x445452454553",
   "seed_u64": 75128949982547,
@@ -30,9 +33,6 @@
     720
   ],
   "gui_scale": 2,
-  "env": {
-    "ALSOFT_DRIVERS": "null"
-  },
   "options": {
     "version": 5141,
     "onboardAccessibility": false,
@@ -388,7 +388,39 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/fill -16 64 2 -11 64 2 minecraft:stone_bricks"
+        "text": "/fill -20 64 2 -11 64 2 minecraft:stone_bricks"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -20 65 2 dynamictrees:potted_sapling[species=oak]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -19 65 2 dynamictrees:potted_sapling[species=birch]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -18 65 2 dynamictrees:potted_sapling[species=spruce]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -17 65 2 dynamictrees:potted_sapling[species=mangrove]"
       }
     },
     {
@@ -444,7 +476,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock -16 64 -4 dynamictrees:jungle_branch[radius=6,down=true,up=true,north=false,south=false,west=false,east=false,waterlogged=false]"
+        "text": "/setblock -16 63 -4 dynamictrees:rooty_dirt[fertility=5,is_variant=false]"
       }
     },
     {
@@ -452,7 +484,15 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock -16 65 -4 dynamictrees:jungle_branch[radius=6,down=false,up=false,north=false,south=false,west=false,east=false,waterlogged=false]"
+        "text": "/setblock -16 64 -4 dynamictrees:jungle_branch[radius=6,waterlogged=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -16 65 -4 dynamictrees:jungle_branch[radius=6,waterlogged=false]"
       }
     },
     {
@@ -484,7 +524,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock -12 64 -4 dynamictrees:pale_oak_creaking_heart_branch[radius=7,creaking_heart_state=awake,hidden=false,down=true,up=false,waterlogged=false]"
+        "text": "/setblock -12 63 -4 dynamictrees:rooty_dirt[fertility=5,is_variant=false]"
       }
     },
     {
@@ -492,7 +532,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock -12 65 -4 dynamictrees:resin_pale_oak_branch[radius=6,down=true,up=false,north=false,south=false,west=false,east=false,waterlogged=false]"
+        "text": "/setblock -12 64 -4 dynamictrees:pale_oak_branch[radius=6,waterlogged=false]"
       }
     },
     {
@@ -500,7 +540,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock -10 64 -4 dynamictrees:dark_oak_branch[radius=14,down=false,up=false,north=false,south=false,west=false,east=false,waterlogged=false]"
+        "text": "/setblock -12 65 -4 dynamictrees:pale_oak_creaking_heart_branch[radius=7,creaking_heart_state=dormant,hidden=false,waterlogged=false]"
       }
     },
     {
@@ -508,7 +548,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock -10 65 -4 dynamictrees:dark_oak_branch[radius=12,down=false,up=false,north=false,south=false,west=false,east=false,waterlogged=false]"
+        "text": "/setblock -12 66 -4 dynamictrees:pale_oak_branch[radius=6,waterlogged=false]"
       }
     },
     {
@@ -516,7 +556,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock -10 64 -3 dynamictrees:dark_oak_root[radius=4,north=true,south=false,west=false,east=false,waterlogged=false]"
+        "text": "/setblock -12 67 -4 dynamictrees:resin_pale_oak_branch[radius=5,waterlogged=false]"
       }
     },
     {
@@ -524,7 +564,215 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock 10 64 -4 dynamictrees:oak_branch[radius=6,down=true,up=false,north=false,south=false,west=false,east=false,waterlogged=false]"
+        "text": "/setblock -10 64 -4 dynamictrees:dark_oak_branch[radius=16,waterlogged=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -10 65 -4 dynamictrees:dark_oak_branch[radius=14,waterlogged=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -10 64 -3 dynamictrees:dark_oak_root[radius=5,waterlogged=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -10 64 -2 dynamictrees:dark_oak_root[radius=3,waterlogged=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -8 64 -4 minecraft:grass_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -8 65 -4 dynamictrees:dark_oak_root[radius=5,waterlogged=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -8 64 -3 dynamictrees:dark_oak_root[radius=4,waterlogged=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -8 64 -2 dynamictrees:dark_oak_root[radius=2,waterlogged=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -6 64 -8 dynamictrees:spruce_branch[radius=24,waterlogged=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -2 64 -8 dynamictrees:pale_oak_branch[radius=18,waterlogged=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 2 64 -8 dynamictrees:crimson_branch[radius=16,waterlogged=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 12 64 -8 minecraft:grass_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 14 64 -8 minecraft:grass_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 16 64 -8 minecraft:grass_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 18 64 -8 minecraft:grass_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/dt settree 12 64 -8 dynamictrees:cherry JP 0 8"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/dt settree 14 64 -8 dynamictrees:dark_oak JP 0 8"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/dt settree 16 64 -8 dynamictrees:pale_oak JP 0 8"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/dt settree 18 64 -8 dynamictrees:acacia JP 0 8"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -24 63 -11 -20 63 -7 minecraft:water"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/dt settree -22 63 -9 dynamictrees:swamp_oak JJJOJxx+Xz89v0hPtuPf 0 8"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/dt settree -22 63 12 dynamictrees:mangrove JJJOJxx+Xz89v0hPtuPf 0 8"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 8 64 -4 dynamictrees:oak_branch[radius=8,waterlogged=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 14 64 -4 dynamictrees:mangrove_roots[radius=4,layer=covered,down=false,up=false,north=false,south=false,west=false,east=false,waterlogged=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 15 67 -5 17 68 -3 dynamictrees:oak_leaves[distance=4,persistent=true,waterlogged=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 10 63 -4 dynamictrees:rooty_dirt[fertility=5,is_variant=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock 10 64 -4 dynamictrees:oak_branch[radius=6,waterlogged=false]"
       }
     },
     {
@@ -540,7 +788,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock 12 64 2 dynamictrees:cherry_branch[radius=5,down=true,up=true,north=false,south=false,west=false,east=false,waterlogged=false]"
+        "text": "/setblock 12 64 2 dynamictrees:cherry_branch[radius=5,waterlogged=false]"
       }
     },
     {
@@ -548,7 +796,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock 12 65 2 dynamictrees:cherry_branch[radius=5,down=false,up=false,north=false,south=false,west=false,east=false,waterlogged=false]"
+        "text": "/setblock 12 65 2 dynamictrees:cherry_branch[radius=5,waterlogged=false]"
       }
     },
     {
@@ -556,7 +804,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock 12 66 2 dynamictrees:cherry_branch[radius=3,down=true,up=false,north=false,south=false,west=false,east=false,waterlogged=false]"
+        "text": "/setblock 12 66 2 dynamictrees:cherry_branch[radius=3,waterlogged=false]"
       }
     },
     {
@@ -564,7 +812,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock 13 65 2 dynamictrees:cherry_branch[radius=2,down=false,up=false,north=false,south=false,west=true,east=false,waterlogged=false]"
+        "text": "/setblock 13 65 2 dynamictrees:cherry_branch[radius=2,waterlogged=false]"
       }
     },
     {
@@ -572,7 +820,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock 14 65 2 dynamictrees:cherry_branch[radius=1,down=false,up=false,north=false,south=false,west=true,east=false,waterlogged=false]"
+        "text": "/setblock 14 65 2 dynamictrees:cherry_branch[radius=1,waterlogged=false]"
       }
     },
     {
@@ -580,7 +828,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/setblock 24 70 -18 dynamictrees:oak_branch[radius=2,down=false,up=false,north=false,south=false,west=false,east=false,waterlogged=false]"
+        "text": "/setblock 24 70 -18 dynamictrees:oak_branch[radius=2,waterlogged=false]"
       }
     },
     {
@@ -937,11 +1185,11 @@
       "body": {
         "type": "teleport",
         "pos": [
-          -13.5,
+          -15.5,
           65.2,
-          -1.8
+          6.6
         ],
-        "yaw": 0,
+        "yaw": 180,
         "pitch": 10,
         "dim": 0
       }
@@ -979,12 +1227,12 @@
       "body": {
         "type": "teleport",
         "pos": [
-          -13,
-          65,
-          1
+          -12.2,
+          65.6,
+          2.2
         ],
         "yaw": 180,
-        "pitch": 4,
+        "pitch": 12,
         "dim": 0
       }
     },
@@ -1012,6 +1260,132 @@
     {
       "type": "pixel_sanity",
       "file": "06_fruit_pod_thick_special_720p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "teleport",
+        "pos": [
+          -1.8,
+          68.8,
+          -1.8
+        ],
+        "yaw": 180,
+        "pitch": 38,
+        "dim": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 8
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "06b_concentric_rings_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "06b_concentric_rings_720p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "teleport",
+        "pos": [
+          -7.8,
+          65.6,
+          0.4
+        ],
+        "yaw": 165,
+        "pitch": 22,
+        "dim": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 6
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "06c_stepped_surface_roots_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "06c_stepped_surface_roots_720p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "teleport",
+        "pos": [
+          15,
+          64.9,
+          -3
+        ],
+        "yaw": 180,
+        "pitch": 12,
+        "dim": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 8
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "06d_rooty_layer_tints_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "06d_rooty_layer_tints_720p.png",
       "max_checker_edges": 0,
       "reject_blank": true
     },
@@ -1809,6 +2183,20 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 5
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 3
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "cmd",
@@ -1817,10 +2205,25 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 3
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "select_hotbar",
         "slot": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/summon minecraft:pig 3.5 64 6.5 {NoAI:1b}"
       }
     },
     {
@@ -1842,7 +2245,7 @@
           6.5
         ],
         "yaw": -90,
-        "pitch": 22,
+        "pitch": 28,
         "dim": 0
       }
     },
@@ -1880,6 +2283,20 @@
       }
     },
     {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "08b_mining_trunk_720p.png"
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 28
+      }
+    },
+    {
       "method": "POST",
       "path": "/act",
       "body": {
@@ -1910,7 +2327,7 @@
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 2
+        "ticks": 1
       }
     },
     {
@@ -2343,6 +2760,589 @@
         "type": "cmd",
         "text": "/gamemode creative @p"
       }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/clear @p"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/give @p minecraft:water_bucket 1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/give @p minecraft:dandelion 1"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "select_hotbar",
+        "slot": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "teleport",
+        "pos": [
+          8.5,
+          64,
+          -1.8
+        ],
+        "yaw": 180,
+        "pitch": 35,
+        "dim": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "click",
+        "x": 320,
+        "y": 180,
+        "button": 1,
+        "action": "tap",
+        "space": "gui"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        8,
+        64,
+        -4
+      ],
+      "block": "dynamictrees:oak_branch",
+      "props": {
+        "radius": 8,
+        "waterlogged": false
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 6 64 -6 10 65 -2 minecraft:air replace minecraft:water"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "select_hotbar",
+        "slot": 1
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "teleport",
+        "pos": [
+          14.5,
+          64,
+          -2.2
+        ],
+        "yaw": 180,
+        "pitch": 25,
+        "dim": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "click",
+        "x": 320,
+        "y": 180,
+        "button": 1,
+        "action": "tap",
+        "space": "gui"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        14,
+        65,
+        -4
+      ],
+      "block": "minecraft:dandelion"
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/clear @p"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamemode survival @p"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "teleport",
+        "pos": [
+          16.5,
+          78,
+          -3.5
+        ],
+        "yaw": 0,
+        "pitch": 90,
+        "dim": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 28
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        16,
+        68,
+        -4
+      ],
+      "block": "minecraft:air"
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamemode creative @p"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -12 63 -4 minecraft:sea_lantern"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -12 63 -4 dynamictrees:rooty_dirt[fertility=5,is_variant=false]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -11 65 -4 minecraft:stone"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -11 65 -4 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/difficulty normal"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/time set 18000"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/effect give @p minecraft:night_vision 60 0 true"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "teleport",
+        "pos": [
+          -12,
+          64.5,
+          3
+        ],
+        "yaw": 180,
+        "pitch": 2,
+        "dim": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 35
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 8
+      }
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        -12,
+        65,
+        -4
+      ],
+      "block": "dynamictrees:pale_oak_creaking_heart_branch",
+      "props": {
+        "creaking_heart_state": "awake",
+        "hidden": false
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 25
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if entity @e[type=minecraft:creaking,x=-24,y=60,z=-16,dx=24,dy=12,dz=24] run setblock 1 61 0 minecraft:emerald_block"
+      }
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        1,
+        61,
+        0
+      ],
+      "block": "minecraft:emerald_block"
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -14 66 -4 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/setblock -14 65 -4 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/tp @e[type=minecraft:creaking,x=-24,y=60,z=-16,dx=24,dy=12,dz=24,limit=1] -13.5 64.0 -3.4 0 0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "teleport",
+        "pos": [
+          -12.6,
+          64.2,
+          1.1
+        ],
+        "yaw": 180,
+        "pitch": 0,
+        "dim": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 8
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "10b_pale_oak_creaking_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "10b_pale_oak_creaking_720p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute as @p run damage @e[type=minecraft:creaking,x=-24,y=60,z=-16,dx=24,dy=12,dz=24,limit=1] 2 minecraft:player_attack by @s"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 4
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "10c_creaking_hurt_resin_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "10c_creaking_hurt_resin_720p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -12 64 -4 dynamictrees:resin_pale_oak_branch run setblock 2 61 0 minecraft:emerald_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if block -12 66 -4 dynamictrees:resin_pale_oak_branch run setblock 2 61 0 minecraft:emerald_block"
+      }
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        2,
+        61,
+        0
+      ],
+      "block": "minecraft:emerald_block"
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/time set 6000"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/effect clear @p"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 35
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 6
+      }
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        -12,
+        65,
+        -4
+      ],
+      "block": "dynamictrees:pale_oak_creaking_heart_branch",
+      "props": {
+        "creaking_heart_state": "dormant"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute unless entity @e[type=minecraft:creaking,x=-24,y=60,z=-16,dx=24,dy=12,dz=24] run setblock 3 61 0 minecraft:emerald_block"
+      }
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        3,
+        61,
+        0
+      ],
+      "block": "minecraft:emerald_block"
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/difficulty peaceful"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/kill @e[type=minecraft:pig]"
+      }
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        -22,
+        63,
+        -9
+      ],
+      "block": "dynamictrees:rooty_water"
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        -22,
+        64,
+        12
+      ],
+      "block": "dynamictrees:mangrove_branch"
     },
     {
       "method": "POST",
@@ -2884,6 +3884,48 @@
     {
       "type": "pixel_sanity",
       "file": "16_after_reload_grove_720p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "teleport",
+        "pos": [
+          0.5,
+          66.2,
+          -0.5
+        ],
+        "yaw": 180,
+        "pitch": -6,
+        "dim": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 8
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 8
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "16b_after_reload_north_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "16b_after_reload_north_720p.png",
       "max_checker_edges": 0,
       "reject_blank": true
     }

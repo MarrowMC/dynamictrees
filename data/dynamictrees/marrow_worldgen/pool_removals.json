@@ -1,0 +1,25 @@
+{
+  "entries": [
+    {
+      "pool": "minecraft:village/*/trees",
+      "match_feature_type": "minecraft:tree",
+      "replace_with_empty": true,
+      "config_key": "dynamictrees.cancelVanillaVillageTrees",
+      "config_default": true
+    },
+    {
+      "pool": "minecraft:village/*/decor",
+      "match_feature_type": "minecraft:tree",
+      "replace_with_empty": true,
+      "config_key": "dynamictrees.cancelVanillaVillageTrees",
+      "config_default": true
+    },
+    {
+      "pool": "minecraft:village/*/zombie/decor",
+      "match_feature_type": "minecraft:tree",
+      "replace_with_empty": true,
+      "config_key": "dynamictrees.cancelVanillaVillageTrees",
+      "config_default": true
+    }
+  ]
+}
