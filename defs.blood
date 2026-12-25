@@ -143,7 +143,9 @@ priv fn register_branch_block(
     let _: bool = pack.set_block_sound(MOD_ID, path, sound)
     let fire_flags: u32 = if fs.is_fungus { 0u32 } else { content.MBLX_IGNITED_BY_LAVA }
     let ex: content.BlockExtras = content.BlockExtras {
-        flags: content.MBLX_BONEMEALABLE | content.MBLX_INSTRUMENT_BASS | content.MBLX_PROPAGATES_SKYLIGHT | fire_flags
+        flags: content.MBLX_BONEMEALABLE | content.MBLX_INSTRUMENT_BASS | content.MBLX_PROPAGATES_SKYLIGHT
+            | content.MBLX_NEIGHBOR_EVENT | content.MBLX_NO_WATERLOG_FULL_CUBE
+            | content.MBLX_CLIMBABLE_PLAYER_DRY | content.MBLX_DYNAMIC_SHAPE | fire_flags
         push_reaction: content.PUSH_IMMOVEABLE
         fire_ignite: if fs.is_fungus { 0u16 } else { 5u16 }
         fire_burn: if fs.is_fungus { 0u16 } else { 5u16 }
@@ -151,14 +153,19 @@ priv fn register_branch_block(
         ..content.block_extras_default()
     }
     let _: bool = pack.set_block_extras(MOD_ID, path, ex)
-    let r_hash: u64 = if is_thick { content.id_hash(NS_THICK_PROP, "radius") } else { dt_hash("radius") }
-    let props: [u64; 7] = [
-        r_hash,
-        dt_hash("down"), dt_hash("up"), dt_hash("north"),
-        dt_hash("south"), dt_hash("west"), dt_hash("east"),
-    ]
+    let r_hash: u64 = if is_thick { dt_hash(PROP_THICK_RADIUS) } else { dt_hash("radius") }
+    let props: [u64; 1] = [r_hash]
     let _: bool = pack.set_block_state_props(MOD_ID, path, props)
-    emit_branch_msh2(mut pack, path, if is_thick { 5u16 } else { 3u16 }, 0u16, 0u16)
+    // Default core-only MSH2 for r=1..7 (r=8..24 stay full cube so MBLX_NO_WATERLOG_FULL_CUBE applies);
+    // exact neighbor-radius 6-way sleeve shapes are set at runtime via WorldWrite.set_block_shape.
+    let r: u16 = 1u16
+    while r <= 7u16 {
+        let lo: i16 = (8u16 - r).to_i16()
+        let hi: i16 = (8u16 + r).to_i16()
+        let bx: [content.QuarterBox; 1] = [qbox(lo, lo, lo, hi, hi, hi)]
+        let _: bool = pack.set_block_shape_msh2(MOD_ID, path, r - 1u16, bx)
+        r += 1u16
+    }
 }
 
 priv fn add_sound_ev(mut pack: content.ContentPackBuilder, path: str, subtitle: str) {
@@ -179,7 +186,7 @@ priv fn add_sound_ev(mut pack: content.ContentPackBuilder, path: str, subtitle: 
 pub fn register_content(mut pack: content.ContentPackBuilder) {
     // 1. Custom MBSP blockstate properties
     add_prop(mut pack, MOD_ID, "radius", "", content.PROP_INT, 3u8, 8u16, 1i16, 0u16)
-    add_prop(mut pack, NS_THICK_PROP, "radius", "", content.PROP_INT, 5u8, 24u16, 1i16, 0u16)
+    add_prop(mut pack, MOD_ID, PROP_THICK_RADIUS, "", content.PROP_INT, 5u8, 24u16, 1i16, 0u16)
     add_prop(mut pack, MOD_ID, "down", "", content.PROP_BOOL, 1u8, 2u16, 0i16, 0u16)
     add_prop(mut pack, MOD_ID, "up", "", content.PROP_BOOL, 1u8, 2u16, 0i16, 0u16)
     add_prop(mut pack, MOD_ID, "north", "", content.PROP_BOOL, 1u8, 2u16, 0i16, 0u16)
@@ -194,11 +201,10 @@ pub fn register_content(mut pack: content.ContentPackBuilder) {
     add_prop(mut pack, MOD_ID, "creaking_heart_state", "uprooted,dormant,awake", content.PROP_ENUM, 2u8, 3u16, 0i16, 1u16)
     add_prop(mut pack, MOD_ID, "hidden", "", content.PROP_BOOL, 1u8, 2u16, 0i16, 1u16)
     add_prop(mut pack, MOD_ID, "age", "", content.PROP_INT, 2u8, 4u16, 0i16, 0u16)
-    add_prop(mut pack, NS_POD_PROP, "age", "", content.PROP_INT, 2u8, 3u16, 0i16, 0u16)
+    add_prop(mut pack, MOD_ID, PROP_POD_AGE, "", content.PROP_INT, 2u8, 3u16, 0i16, 0u16)
     add_prop(mut pack, MOD_ID, "radius_offset", "", content.PROP_INT, 3u8, 5u16, 4i16, 4u16)
     add_prop(mut pack, MOD_ID, "species", POTTED_SPECIES_CSV, content.PROP_ENUM, 5u8, 20u16, 0i16, 14u16)
     add_prop(mut pack, MOD_ID, "core_dir", "n,ne,e,se,s,sw,w,nw", content.PROP_ENUM, 3u8, 8u16, 0i16, 0u16)
-    add_prop(mut pack, MOD_ID, "core_radius", "", content.PROP_INT, 4u8, 16u16, 9i16, 0u16)
 
     // 2. 22 normal + stripped branch blocks
     let fi: u8 = 0u8
@@ -225,35 +231,30 @@ pub fn register_content(mut pack: content.ContentPackBuilder) {
         let _: bool = pack.set_block_sound(MOD_ID, ch_path, .CreakingHeart)
         let _: bool = pack.set_block_extras(MOD_ID, ch_path, content.BlockExtras {
             flags: content.MBLX_RANDOM_TICKS | content.MBLX_INSTRUMENT_BASS | content.MBLX_PROPAGATES_SKYLIGHT
+                | content.MBLX_NEIGHBOR_EVENT | content.MBLX_NO_WATERLOG_FULL_CUBE
+                | content.MBLX_CLIMBABLE_PLAYER_DRY | content.MBLX_DYNAMIC_SHAPE
+            flags_hi: content.MBLX_HI_CREAKING_HEART
             push_reaction: content.PUSH_IMMOVEABLE
             clone_item_hash: mc_hash("creaking_heart")
             ..content.block_extras_default()
         })
-        let props: [u64; 5] = [
-            content.id_hash(NS_THICK_PROP, "radius"),
+        let props: [u64; 3] = [
+            dt_hash(PROP_THICK_RADIUS),
             dt_hash("creaking_heart_state"),
             dt_hash("hidden"),
-            dt_hash("down"),
-            dt_hash("up"),
         ]
         let _: bool = pack.set_block_state_props(MOD_ID, ch_path, props)
         let r: u16 = 1u16
         while r <= 7u16 {
             let lo: i16 = (8u16 - r).to_i16()
             let hi: i16 = (8u16 + r).to_i16()
+            let bx: [content.QuarterBox; 1] = [qbox(lo, lo, lo, hi, hi, hi)]
             let chs: u16 = 0u16
             while chs < 3u16 {
                 let hid: u16 = 0u16
                 while hid < 2u16 {
-                    let ud: u16 = 0u16
-                    while ud < 4u16 {
-                        let y0: i16 = if (ud & 1u16) != 0u16 { 0i16 } else { lo }
-                        let y1: i16 = if (ud & 2u16) != 0u16 { 16i16 } else { hi }
-                        let bx: [content.QuarterBox; 1] = [qbox(lo, y0, lo, hi, y1, hi)]
-                        let sk: u16 = (r - 1u16) | (chs << 5u16) | (hid << 7u16) | (ud << 8u16)
-                        let _: bool = pack.set_block_shape_msh2(MOD_ID, ch_path, sk, bx)
-                        ud += 1u16
-                    }
+                    let sk: u16 = (r - 1u16) | (chs << 5u16) | (hid << 7u16)
+                    let _: bool = pack.set_block_shape_msh2(MOD_ID, ch_path, sk, bx)
                     hid += 1u16
                 }
                 chs += 1u16
@@ -275,6 +276,8 @@ pub fn register_content(mut pack: content.ContentPackBuilder) {
         let _: bool = pack.set_block_sound(MOD_ID, rp, .MangroveRoots)
         let _: bool = pack.set_block_extras(MOD_ID, rp, content.BlockExtras {
             flags: content.MBLX_IGNITED_BY_LAVA | content.MBLX_PROPAGATES_SKYLIGHT
+                | content.MBLX_NEIGHBOR_EVENT | content.MBLX_NO_WATERLOG_FULL_CUBE
+                | content.MBLX_SUSTAIN_PLANT_WHEN_FULL | content.MBLX_DYNAMIC_SHAPE
             push_reaction: content.PUSH_IMMOVEABLE
             fire_ignite: 5u16
             fire_burn: 20u16
@@ -307,34 +310,22 @@ pub fn register_content(mut pack: content.ContentPackBuilder) {
         pack.add_block_with_shape(MOD_ID, rp, def, sbox(0u8, 0u8, 0u8, 16u8, 8u8, 16u8))
         let _: bool = pack.set_block_sound(MOD_ID, rp, .Wood)
         let _: bool = pack.set_block_extras(MOD_ID, rp, content.BlockExtras {
-            flags: content.MBLX_IGNITED_BY_LAVA | content.MBLX_PROPAGATES_SKYLIGHT | content.MBLX_NEIGHBOR_EVENT
+            flags: content.MBLX_IGNITED_BY_LAVA | content.MBLX_PROPAGATES_SKYLIGHT
+                | content.MBLX_NEIGHBOR_EVENT | content.MBLX_DYNAMIC_SHAPE
             push_reaction: content.PUSH_IMMOVEABLE
             fire_ignite: 5u16
             fire_burn: 5u16
             clone_item_hash: mc_hash(family_log_path(sf))
             ..content.block_extras_default()
         })
-        let props: [u64; 5] = [dt_hash("radius"), dt_hash("north"), dt_hash("south"), dt_hash("west"), dt_hash("east")]
+        let props: [u64; 1] = [dt_hash("radius")]
         let _: bool = pack.set_block_state_props(MOD_ID, rp, props)
-        let boxes: [content.QuarterBox; 5] = [qbox(0i16, 0i16, 0i16, 16i16, 8i16, 16i16); 5]
         let r: u16 = 1u16
         while r <= 8u16 {
             let lo: i16 = (8u16 - r).to_i16()
             let hi: i16 = (8u16 + r).to_i16()
-            let h: i16 = r.to_i16()
-            let hm: u16 = 0u16
-            while hm < 16u16 {
-                let cnt: u64 = 1u64
-                boxes[0u64] = qbox(lo, 0i16, lo, hi, h, hi)
-                if r < 8u16 {
-                    if (hm & 1u16) != 0u16 { boxes[cnt] = qbox(lo, 0i16, 0i16, hi, h, lo); cnt += 1u64 }
-                    if (hm & 2u16) != 0u16 { boxes[cnt] = qbox(lo, 0i16, hi, hi, h, 16i16); cnt += 1u64 }
-                    if (hm & 4u16) != 0u16 { boxes[cnt] = qbox(0i16, 0i16, lo, lo, h, hi); cnt += 1u64 }
-                    if (hm & 8u16) != 0u16 { boxes[cnt] = qbox(hi, 0i16, lo, 16i16, h, hi); cnt += 1u64 }
-                }
-                let _: bool = pack.set_block_shape_msh2(MOD_ID, rp, (r - 1u16) | (hm << 3u16), boxes[0u64..cnt])
-                hm += 1u16
-            }
+            let bx: [content.QuarterBox; 1] = [qbox(lo, 0i16, lo, hi, r.to_i16(), hi)]
+            let _: bool = pack.set_block_shape_msh2(MOD_ID, rp, r - 1u16, bx)
             r += 1u16
         }
         sri += 1u64
@@ -370,7 +361,12 @@ pub fn register_content(mut pack: content.ContentPackBuilder) {
         }
         let _: bool = pack.set_block_sound(MOD_ID, lp, snd)
         let _: bool = pack.set_block_extras(MOD_ID, lp, content.BlockExtras {
-            flags: content.MBLX_RANDOM_TICKS | (if ls.is_wart { 0u32 } else { content.MBLX_IGNITED_BY_LAVA | content.MBLX_PROPAGATES_SKYLIGHT })
+            flags: content.MBLX_RANDOM_TICKS | (if ls.is_wart {
+                0u32
+            } else {
+                content.MBLX_IGNITED_BY_LAVA | content.MBLX_PROPAGATES_SKYLIGHT
+                    | content.MBLX_FALL_ON_EVENT | content.MBLX_DYNAMIC_SHAPE
+            })
             push_reaction: content.PUSH_POPPED
             fire_ignite: if ls.is_wart { 0u16 } else { 30u16 }
             fire_burn: if ls.is_wart { 0u16 } else { 60u16 }
@@ -385,6 +381,28 @@ pub fn register_content(mut pack: content.ContentPackBuilder) {
             let col_b: [content.QuarterBox; 1] = [qbox(2i16, 0i16, 2i16, 14i16, 8i16, 14i16)]
             let _: bool = pack.set_block_shape_msh2_channel(MOD_ID, lp, content.MSH2_STATE_DEFAULT, content.MSH2_CH_OUTLINE, out_b)
             let _: bool = pack.set_block_shape_msh2_channel(MOD_ID, lp, content.MSH2_STATE_DEFAULT, content.MSH2_CH_COLLISION, col_b)
+            // MBTN static/biome foliage tints (cherry and pale_oak stay untinted; azalea uses cube_all
+            // without tintindex so its constant tint only colors falling tinted_leaves particles).
+            if li == LV_BIRCH {
+                pack.set_block_tint(MOD_ID, lp, content.BLOCK_TINT_CONSTANT, TINT_ARGB_BIRCH)
+            } else if li == LV_SPRUCE {
+                pack.set_block_tint(MOD_ID, lp, content.BLOCK_TINT_CONSTANT, TINT_ARGB_SPRUCE)
+            } else if li == LV_MANGROVE {
+                pack.set_block_tint(MOD_ID, lp, content.BLOCK_TINT_CONSTANT, TINT_ARGB_MANGROVE)
+            } else if li == LV_AZALEA || li == LV_FLOWERING_AZALEA {
+                pack.set_block_tint(MOD_ID, lp, content.BLOCK_TINT_CONSTANT, TINT_ARGB_AZALEA_PARTICLE)
+            } else if li != LV_CHERRY && li != LV_PALE_OAK {
+                pack.set_block_tint(MOD_ID, lp, content.BLOCK_TINT_FOLIAGE, 0u32)
+            }
+            // MBAP declarative animateTick falling-leaf & rain-drip particles (spruce has chance 0 upstream).
+            let drip_below: u32 = content.BLOCK_ANIM_PARTICLE_BELOW | content.BLOCK_ANIM_PARTICLE_RAIN_DRIP
+            if li == LV_CHERRY {
+                pack.set_block_anim_particle(MOD_ID, lp, "minecraft:cherry_leaves", 0.1f32, drip_below)
+            } else if li == LV_PALE_OAK {
+                pack.set_block_anim_particle(MOD_ID, lp, "minecraft:pale_oak_leaves", 0.02f32, drip_below)
+            } else if li != LV_SPRUCE {
+                pack.set_block_anim_particle(MOD_ID, lp, "minecraft:tinted_leaves", 0.01f32, drip_below | content.BLOCK_ANIM_PARTICLE_TINT_LEAF)
+            }
         }
         li += 1u8
     }
@@ -419,6 +437,19 @@ pub fn register_content(mut pack: content.ContentPackBuilder) {
             clone_item_hash: clone_h
             ..content.block_extras_default()
         })
+        if sp_idx == SP_BIRCH || sp_idx == SP_TALL_BIRCH {
+            pack.set_block_tint(MOD_ID, path, content.BLOCK_TINT_CONSTANT, TINT_ARGB_BIRCH)
+        } else if sp_idx == SP_SPRUCE || sp_idx == SP_MEGA_SPRUCE {
+            pack.set_block_tint(MOD_ID, path, content.BLOCK_TINT_CONSTANT, TINT_ARGB_SPRUCE)
+        } else if sp_idx == SP_MANGROVE {
+            pack.set_block_tint(MOD_ID, path, content.BLOCK_TINT_CONSTANT, TINT_ARGB_MANGROVE)
+            pack.set_block_tint_layer(MOD_ID, path, 1u8, content.BLOCK_TINT_CONSTANT, 0xFF00_0000u32 | family_spec(FAM_MANGROVE).bark_rgb)
+        } else if !sp.is_fungus && sp_idx != SP_AZALEA && sp_idx != SP_CHERRY && sp_idx != SP_PALE_OAK {
+            pack.set_block_tint(MOD_ID, path, content.BLOCK_TINT_FOLIAGE, 0u32)
+            if sp_idx == SP_SWAMP_OAK {
+                pack.set_block_tint_layer(MOD_ID, path, 1u8, content.BLOCK_TINT_CONSTANT, 0xFF00_0000u32 | family_spec(FAM_OAK).bark_rgb)
+            }
+        }
         si += 1u8
     }
 
@@ -466,6 +497,19 @@ pub fn register_content(mut pack: content.ContentPackBuilder) {
         } else {
             let props: [u64; 2] = [dt_hash("fertility"), dt_hash("is_variant")]
             let _: bool = pack.set_block_state_props(MOD_ID, rp, props)
+            if ri == SOIL_IDX_GRASS {
+                pack.set_block_tint_layer(MOD_ID, rp, 0u8, content.BLOCK_TINT_GRASS_BLOCK, 0u32)
+            }
+            let def_rgb: u32 = if ss.is_water {
+                family_spec(FAM_OAK).bark_rgb
+            } else if ri == SOIL_IDX_CRIMSON_NYLIUM {
+                family_spec(FAM_CRIMSON).ring_rgb
+            } else if ri == SOIL_IDX_WARPED_NYLIUM {
+                family_spec(FAM_WARPED).ring_rgb
+            } else {
+                family_spec(FAM_OAK).ring_rgb
+            }
+            pack.set_block_tint_layer(MOD_ID, rp, 1u8, content.BLOCK_TINT_CONSTANT, 0xFF00_0000u32 | def_rgb)
         }
         ri += 1u8
     }
@@ -513,7 +557,7 @@ pub fn register_content(mut pack: content.ContentPackBuilder) {
             clone_item_hash: dt_hash("cocoa_seed")
             ..content.block_extras_default()
         })
-        let props: [u64; 2] = [content.id_hash(NS_POD_PROP, "age"), dt_hash("radius_offset")]
+        let props: [u64; 2] = [dt_hash(PROP_POD_AGE), dt_hash("radius_offset")]
         let _: bool = pack.set_block_state_props(MOD_ID, "cocoa", props)
         let age: u16 = 0u16
         while age < 3u16 {
@@ -561,6 +605,10 @@ pub fn register_content(mut pack: content.ContentPackBuilder) {
         })
         let props: [u64; 1] = [dt_hash("species")]
         let _: bool = pack.set_block_state_props(MOD_ID, "potted_sapling", props)
+        pack.set_block_tint_layer(MOD_ID, "potted_sapling", 0u8, content.BLOCK_TINT_FOLIAGE, 0u32)
+        pack.set_block_tint_layer(MOD_ID, "potted_sapling", 1u8, content.BLOCK_TINT_CONSTANT, TINT_ARGB_BIRCH)
+        pack.set_block_tint_layer(MOD_ID, "potted_sapling", 2u8, content.BLOCK_TINT_CONSTANT, TINT_ARGB_SPRUCE)
+        pack.set_block_tint_layer(MOD_ID, "potted_sapling", 3u8, content.BLOCK_TINT_CONSTANT, TINT_ARGB_MANGROVE)
     }
 
     // 12. trunk_shell (invisible collision/outline shell around thick r=9..24 trunks)
@@ -574,25 +622,23 @@ pub fn register_content(mut pack: content.ContentPackBuilder) {
         let _: bool = pack.set_block_sound(MOD_ID, "trunk_shell", .Wood)
         let _: bool = pack.set_block_extras(MOD_ID, "trunk_shell", content.BlockExtras {
             flags: content.MBLX_PROPAGATES_SKYLIGHT | content.MBLX_BONEMEALABLE
+                | content.MBLX_NEIGHBOR_EVENT | content.MBLX_DYNAMIC_SHAPE
             push_reaction: content.PUSH_IMMOVEABLE
             ..content.block_extras_default()
         })
-        let props: [u64; 2] = [dt_hash("core_dir"), dt_hash("core_radius")]
+        let props: [u64; 1] = [dt_hash("core_dir")]
         let _: bool = pack.set_block_state_props(MOD_ID, "trunk_shell", props)
+        // Fallback 4 px protrusion per core_dir; exact r=9..24 protrusion is set via WorldWrite.set_block_shape.
         let cd: u16 = 0u16
         while cd < 8u16 {
             let (dx, dz): (i32, i32) = surround_offset(cd.to_u8())
-            let cr: u16 = 9u16
-            while cr <= 24u16 {
-                let ext: i16 = (cr - 8u16).to_i16()
-                let x0: i16 = if dx > 0i32 { 16i16 - ext } else { 0i16 }
-                let x1: i16 = if dx < 0i32 { ext } else { 16i16 }
-                let z0: i16 = if dz > 0i32 { 16i16 - ext } else { 0i16 }
-                let z1: i16 = if dz < 0i32 { ext } else { 16i16 }
-                let bx: [content.QuarterBox; 1] = [qbox(x0, 0i16, z0, x1, 16i16, z1)]
-                let _: bool = pack.set_block_shape_msh2(MOD_ID, "trunk_shell", cd | ((cr - 9u16) << 3u16), bx)
-                cr += 1u16
-            }
+            let ext: i16 = 4i16
+            let x0: i16 = if dx > 0i32 { 16i16 - ext } else { 0i16 }
+            let x1: i16 = if dx < 0i32 { ext } else { 16i16 }
+            let z0: i16 = if dz > 0i32 { 16i16 - ext } else { 0i16 }
+            let z1: i16 = if dz < 0i32 { ext } else { 16i16 }
+            let bx: [content.QuarterBox; 1] = [qbox(x0, 0i16, z0, x1, 16i16, z1)]
+            let _: bool = pack.set_block_shape_msh2(MOD_ID, "trunk_shell", cd, bx)
             cd += 1u16
         }
     }
@@ -620,6 +666,13 @@ pub fn register_content(mut pack: content.ContentPackBuilder) {
         make_plain_item(1u16, content.RARITY_COMMON, content.ITEM_PLAIN, content.ITEM_USE_ON_HOOK),
         MOD_ID, TAB_PATH,
     )
+    {
+        let db_ex: content.ItemExtras = content.ItemExtras {
+            craft_remainder: "dynamictrees:dirt_bucket".clone()
+            ..content.item_extras_empty()
+        }
+        let _: bool = pack.set_item_extras(MOD_ID, "dirt_bucket", db_ex)
+    }
     {
         let st_def: content.ItemDef = content.ItemDef {
             max_stack: 1u16

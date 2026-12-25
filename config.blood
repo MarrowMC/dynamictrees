@@ -66,13 +66,13 @@ pub struct DtConfig {
     pub hide_creaking_heart: bool
 
     // Interaction (15)
-    /// Make all dynamic leaves passable (default `false`; requires `GAP-RFTB-01`).
+    /// Make all dynamic leaves passable (default `false`).
     pub is_leaves_passable: bool
     /// Use full-cube vanilla leaf collision (default `false`).
     pub vanilla_leaves_collision: bool
-    /// Allow players to climb thin branches (default `true`; requires `GAP-DT-04`).
+    /// Allow players to climb thin, non-waterlogged branches (default `true`).
     pub enable_branch_climbing: bool
-    /// Crush leaves to reduce fall damage (default `true`; requires `GAP-DT-05`).
+    /// Crush leaves when falling onto a canopy to reduce fall damage (default `true`).
     pub enable_canopy_crash: bool
     /// Axe durability damage mode (`AXE_DMG_*`, default `AXE_DMG_THICKNESS`).
     pub axe_damage_mode: u8
@@ -114,7 +114,7 @@ pub struct DtConfig {
     pub replace_vanilla_saplings: bool
     /// Replace nylium-sprouted fungi with dynamic saplings (default `true`).
     pub replace_nylium_fungi: bool
-    /// Cancel vanilla village trees (default `true`; requires `GAP-DT-01`).
+    /// Cancel vanilla village trees via `pool_removals.json` (default `true`).
     pub cancel_vanilla_village_trees: bool
     /// Max leaf blocks flinging particles on falling-tree crash (`0..=4096`, default `400`).
     pub max_falling_tree_leaves_particles: i32
@@ -368,8 +368,15 @@ pub fn save_dt_config(c: DtConfig) needs { marrow.Save } {
     cfg_set_bool("dynamictrees.canBoneMealPods", c.can_bone_meal_pods)
     cfg_set_bool("dynamictrees.dynamicSaplingDrops", c.dynamic_sapling_drops)
     cfg_set_bool("dynamictrees.generatePodzol", c.generate_podzol)
+    cfg_set_bool("dynamictrees.isLeavesPassable", c.is_leaves_passable)
+    cfg_set_bool("dynamictrees.vanillaLeavesCollision", c.vanilla_leaves_collision)
+    cfg_set_bool("dynamictrees.enableBranchClimbing", c.enable_branch_climbing)
+    cfg_set_bool("dynamictrees.enableCanopyCrash", c.enable_canopy_crash)
     cfg_set_bool("dynamictrees.worldGen", c.world_gen)
+    marrow.Save.cfg_set("dynamictrees.dimensionsBlacklist", c.dimensions_blacklist)
     cfg_set_bool("dynamictrees.replaceVanillaSaplings", c.replace_vanilla_saplings)
+    cfg_set_bool("dynamictrees.replaceNyliumFungi", c.replace_nylium_fungi)
+    cfg_set_bool("dynamictrees.cancelVanillaVillageTrees", c.cancel_vanilla_village_trees)
     cfg_set_bool("dynamictrees.generateDirtBucketRecipes", c.generate_dirt_bucket_recipes)
     cfg_set_bool("dynamictrees.generateMegaSeedRecipe", c.generate_mega_seed_recipe)
     marrow.Save.cfg_set("dynamictrees.maxFallingTreeLeavesParticles", "${c.max_falling_tree_leaves_particles}")
@@ -409,6 +416,12 @@ pub fn dt_config_apply_field(mut c: DtConfig, field_id: u8, val_i32: i32) -> boo
         24u8 => { c.generate_dirt_bucket_recipes = b },
         25u8 => { c.generate_mega_seed_recipe = b },
         26u8 => { c.swamp_oaks_in_water = clamp_i32(val_i32, 0i32, 2i32).to_u8() },
+        27u8 => { c.enable_branch_climbing = b },
+        28u8 => { c.enable_canopy_crash = b },
+        29u8 => { c.is_leaves_passable = b },
+        30u8 => { c.vanilla_leaves_collision = b },
+        31u8 => { c.replace_nylium_fungi = b },
+        32u8 => { c.cancel_vanilla_village_trees = b },
         255u8 => { c = dt_config_default() },
         _ => return false,
     }

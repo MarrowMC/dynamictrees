@@ -64,6 +64,10 @@ test "catalog counts and MCNT content registration match exact upstream 1.8.0" {
     assert view.count(content.TBL_CREATIVE_TAB) == 1u32
     assert view.count(content.TBL_ENTITY) == 2u32
     assert view.count(content.TBL_SOUND) == 11u32
+    // Scoped TBL_STATE_PROP IDs live under the single dynamictrees namespace (#781).
+    assert content.find_index(raw.view_of(), content.TBL_STATE_PROP, dt_hash(PROP_THICK_RADIUS)).is_some()
+    assert content.find_index(raw.view_of(), content.TBL_STATE_PROP, dt_hash(PROP_POD_AGE)).is_some()
+    assert content.find_index(raw.view_of(), content.TBL_STATE_PROP, dt_hash("core_radius")).is_none()
 }
 
 test "NetVolume exact log and stick conservation math" {
@@ -361,8 +365,19 @@ test "command parser, permissions, MCP1 patches, and C2S validation" {
 
 test "StateTag parser round-trips formatted branch, rooty, leaves, shell, and root states" {
     let bs: str = format_branch_state(FAM_CHERRY, 0u8, 5u8, 0b00_1011u8, false, 0u8)
+    assert bs == "dynamictrees:cherry_branch[radius=5,waterlogged=false]"
     let bt: StateTag = parse_state_tag(bs)
-    assert bt.kind == SK_BRANCH && bt.idx == FAM_CHERRY && bt.val == 5u8 && bt.aux == 0u8 && bt.mask == 0b00_1011u8
+    assert bt.kind == SK_BRANCH && bt.idx == FAM_CHERRY && bt.val == 5u8 && bt.aux == 0u8
+
+    let ch: str = format_branch_state(FAM_PALE_OAK, 3u8, 7u8, 0u8, false, 2u8 << 2u8)
+    assert ch == "dynamictrees:pale_oak_creaking_heart_branch[creaking_heart_state=awake,hidden=false,radius=7,waterlogged=false]"
+    let cht: StateTag = parse_state_tag(ch)
+    assert cht.kind == SK_BRANCH && cht.aux == 3u8 && cht.val == 7u8 && ((cht.flags >> 2u8) & 3u8) == 2u8
+
+    let sr: str = format_surface_root_state(FAM_DARK_OAK, 4u8, 1u8, false)
+    assert sr == "dynamictrees:dark_oak_root[radius=4,waterlogged=false]"
+    let srt: StateTag = parse_state_tag(sr)
+    assert srt.kind == SK_SURFACE_ROOT && srt.idx == FAM_DARK_OAK && srt.val == 4u8
 
     let rs: str = format_rooty_state(SOIL_IDX_DIRT, 12u8, true, 0u8, false)
     let rt: StateTag = parse_state_tag(rs)
@@ -373,6 +388,35 @@ test "StateTag parser round-trips formatted branch, rooty, leaves, shell, and ro
     assert lt.kind == SK_LEAVES && lt.idx == LV_CRIMSON && lt.val == 7u8
 
     let sh: str = format_shell_state(3u8, 14u8, false)
+    assert sh == "dynamictrees:trunk_shell[core_dir=se,waterlogged=false]"
     let sht: StateTag = parse_state_tag(sh)
-    assert sht.kind == SK_TRUNK_SHELL && sht.idx == 3u8 && sht.val == 14u8
+    assert sht.kind == SK_TRUNK_SHELL && sht.idx == 3u8
+}
+
+test "DTS1 v2 persists Creaking hearts and queued drops, plus rooty_tint_rgba and PKT_S2C_ROOT_TINT" {
+    let s: DtStore = dt_store_new()
+    assert store_add_heart(mut s, pos_key(0i32, -12i32, 65i32, -4i32))
+    assert !store_add_heart(mut s, pos_key(0i32, -12i32, 65i32, -4i32))
+    store_queue_drop(mut s, pos_key(0i32, 1i32, 64i32, 2i32), mc_hash("oak_log"), 3u32)
+    store_queue_drop(mut s, pos_key(0i32, 1i32, 64i32, 2i32), mc_hash("oak_log"), 5u32)
+    let raw: Vec<u8> = encode_dt_store(s)
+    let .Some(dec) = decode_dt_store(raw.view_of()) else { assert false; return }
+    assert dec.hearts.len() == 1u64 && dec.hearts[0u64].pos == pos_key(0i32, -12i32, 65i32, -4i32)
+    assert dec.queued_drops.len() == 1u64 && dec.queued_drops[0u64].count == 8u32
+
+    // Canonical 0xRRGGBBAA byte order for Gpu.set_block_tint_layer_batch.
+    assert rooty_tint_rgba(SP_CHERRY, false) == 0xE2B2_ACFFu32
+    assert rooty_tint_rgba(SP_OAK, true) == 0x6D55_32FFu32
+    let coords: [i32; 6] = [1i32, 63i32, 2i32, -4i32, 63i32, 8i32]
+    let pkt: Vec<u8> = encode_s2c_root_tint(0i32, 1u8, 0xE2B2_ACFFu32, coords)
+    assert pkt.len() == 36u64 && pkt[0u64] == PKT_S2C_ROOT_TINT && pkt[1u64] == 1u8
+    assert wire.get_u16_le(pkt.view_of(), 2u64) == 2u16
+    assert wire.get_u32_le(pkt.view_of(), 8u64) == 0xE2B2_ACFFu32
+
+    // make_stack rejects META_ID_INVALID and new C2S config fields 27..32 validate cleanly.
+    assert make_stack(dt_hash("staff"), 1i64, marrow.META_ID_INVALID).amount == 0i64
+    let cp: [u8; 6] = encode_c2s_config_set(32u8, 1i32)
+    assert decode_c2s_config_set(cp) == .Some((32u8, 1i32))
+    let bad33: [u8; 6] = encode_c2s_config_set(33u8, 1i32)
+    assert decode_c2s_config_set(bad33).is_none()
 }

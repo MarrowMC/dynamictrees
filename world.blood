@@ -31,6 +31,12 @@ pub struct StateCache {
     pub ent_falling_def: u32
     /// Cached `lingering_effector` entity `def_id` (`0xFFFF_FFFF` = unresolved).
     pub ent_effector_def: u32
+    /// Pending server-to-client `rooty_*` layer-1 tint updates flushed in `do_server_tick`.
+    pub pending_tints: Vec<TintDelta>
+    /// Pending non-wart leaf positions to bind to `LEAF_COLL_POLICY_ID`.
+    pub pending_leaf_coll: Vec<PosKey>
+    /// Pending removed leaf positions to unbind from `LEAF_COLL_POLICY_ID`.
+    pub pending_leaf_clear: Vec<PosKey>
 }
 
 /// Creates an empty `StateCache`.
@@ -44,6 +50,9 @@ pub fn state_cache_new() -> StateCache {
         biome_names: Vec.new<str>(),
         ent_falling_def: 0xFFFF_FFFFu32,
         ent_effector_def: 0xFFFF_FFFFu32,
+        pending_tints: Vec.new<TintDelta>(),
+        pending_leaf_coll: Vec.new<PosKey>(),
+        pending_leaf_clear: Vec.new<PosKey>(),
     }
 }
 
@@ -57,6 +66,27 @@ pub fn state_cache_clear(mut c: StateCache) {
     c.biome_names.clear()
     c.ent_falling_def = 0xFFFF_FFFFu32
     c.ent_effector_def = 0xFFFF_FFFFu32
+    c.pending_tints.clear()
+    c.pending_leaf_coll.clear()
+    c.pending_leaf_clear.clear()
+}
+
+/// Queues a per-position `rooty_*` layer-1 tint update (`0xRRGGBBAA`, `0` clears).
+pub fn queue_root_tint(mut c: StateCache, pos: PosKey, rgba: u32) {
+    if c.pending_tints.len() < MAX_PENDING_TINTS {
+        c.pending_tints.push(TintDelta { pos, rgba })
+    }
+}
+
+/// Queues a leaf position to bind (`bind == true`) or unbind (`false`) `LEAF_COLL_POLICY_ID`.
+pub fn queue_leaf_coll(mut c: StateCache, pos: PosKey, bind: bool) {
+    if bind {
+        if c.pending_leaf_coll.len() < MAX_PENDING_LEAF_COLL {
+            c.pending_leaf_coll.push(pos)
+        }
+    } else if c.pending_leaf_clear.len() < MAX_PENDING_LEAF_COLL {
+        c.pending_leaf_clear.push(pos)
+    }
 }
 
 /// Expires the write-through overlay when advancing to a new server tick.
@@ -203,18 +233,103 @@ pub fn wt_set_name(mut c: StateCache, dim: i32, p: Pos3, name: str) -> bool need
 }
 
 /// Spawns `count` of `item_hash` (split into stacks of `<= 64`) at `pos`.
-pub fn drop_items_split(dim: i32, pos: marrow.Vec3d, item_hash: u64, count: u32, meta_id: u32) needs { marrow.WorldWrite } {
+/// Returns the number of items that failed to spawn (`0` when every stack succeeded).
+/// Rejects `META_ID_INVALID` without calling `drop_item_ex`.
+pub fn drop_items_split(dim: i32, pos: marrow.Vec3d, item_hash: u64, count: u32, meta_id: u32) -> u32 needs { marrow.WorldWrite } {
     if item_hash == 0u64 || count == 0u32 {
-        return
+        return 0u32
+    }
+    if meta_id == marrow.META_ID_INVALID {
+        return count
     }
     let rem: u32 = count
+    let failed: u32 = 0u32
     let zero_v: marrow.Vec3d = marrow.Vec3d { x: 0.0f64, y: 0.08f64, z: 0.0f64 }
     while rem > 0u32 {
         let take: u32 = if rem > 64u32 { 64u32 } else { rem }
         let sh: marrow.StackHandle = make_stack(item_hash, take.to_i64(), meta_id)
-        let _: bool = marrow.WorldWrite.drop_item_ex(dim, pos, zero_v, sh, 10i32)
+        if sh.amount <= 0i64 || !marrow.WorldWrite.drop_item_ex(dim, pos, zero_v, sh, 10i32) {
+            failed += take
+        }
         rem -= take
     }
+    failed
+}
+
+/// Spawns `count` of `item_hash` (plain `meta_id == 0`) at `pos`, persisting any failed remainder
+/// into `store.queued_drops` for retry on subsequent server ticks and across reload.
+/// Returns `true` if any remainder was queued (caller should mark `dirty`).
+pub fn drop_or_queue(mut store: DtStore, dim: i32, p: Pos3, pos: marrow.Vec3d, item_hash: u64, count: u32) -> bool needs { marrow.WorldWrite } {
+    let failed: u32 = drop_items_split(dim, pos, item_hash, count, 0u32)
+    if failed > 0u32 {
+        store_queue_drop(mut store, pos_key(dim, p.x, p.y, p.z), item_hash, failed)
+        return true
+    }
+    false
+}
+
+/// Retries up to `64` persisted `store.queued_drops` entries. Returns `true` if the queue changed.
+pub fn retry_queued_drops(mut store: DtStore) -> bool needs { marrow.WorldWrite } {
+    if store.queued_drops.is_empty() {
+        return false
+    }
+    let old: Vec<QueuedDrop> = std.mem.replace<Vec<QueuedDrop>>(mut store.queued_drops, Vec.new<QueuedDrop>())
+    let keep: Vec<QueuedDrop> = Vec.new<QueuedDrop>()
+    let changed: bool = false
+    let i: u64 = 0u64
+    while i < old.len() {
+        let qd: QueuedDrop = old[i]
+        if i < 64u64 {
+            let p: Pos3 = pos3(qd.pos.x, qd.pos.y, qd.pos.z)
+            let rem: u32 = drop_items_split(qd.pos.dim, block_center(p), qd.item_hash, qd.count, 0u32)
+            if rem != qd.count {
+                changed = true
+            }
+            if rem > 0u32 {
+                keep.push(QueuedDrop { pos: qd.pos, item_hash: qd.item_hash, count: rem })
+            }
+        } else {
+            keep.push(qd)
+        }
+        i += 1u64
+    }
+    store.queued_drops = move keep
+    changed
+}
+
+/// Unbinds any live `Creaking` bound to `pos` and removes `pos` from `store.hearts`.
+/// Returns `true` if an entry was removed.
+pub fn unbind_and_remove_heart(mut store: DtStore, pos: PosKey) -> bool needs { marrow.WorldWrite } {
+    let found: bool = false
+    let i: u64 = 0u64
+    while i < store.hearts.len() {
+        if store.hearts[i].pos == pos {
+            found = true
+            break
+        }
+        i += 1u64
+    }
+    if !found {
+        return false
+    }
+    let keep: Vec<CreakingHeartEntry> = Vec.with_capacity<CreakingHeartEntry>(store.hearts.len())
+    i = 0u64
+    while i < store.hearts.len() {
+        let h: CreakingHeartEntry = store.hearts[i]
+        if h.pos == pos {
+            if h.creaking_bits != 0u64 {
+                let _: bool = marrow.WorldWrite.entity_bind_home(
+                    ai.EntityId { bits: h.creaking_bits },
+                    pos.dim, pos.x, pos.y, pos.z, false,
+                )
+            }
+        } else {
+            keep.push(h)
+        }
+        i += 1u64
+    }
+    store.hearts = move keep
+    true
 }
 
 /// Helper: center `Vec3d` of block `p`.
@@ -288,22 +403,178 @@ pub fn compute_aerial_conn_mask(mut c: StateCache, dim: i32, p: Pos3, radius: u8
     mask
 }
 
-/// Refreshes the connection mask of a single existing branch or aerial root at `(dim, p)`.
-pub fn refresh_conn_at(mut c: StateCache, dim: i32, p: Pos3) needs { marrow.WorldRead, marrow.WorldWrite } {
+priv fn px_box(x0: i16, y0: i16, z0: i16, x1: i16, y1: i16, z1: i16) -> content.QuarterBox {
+    content.QuarterBox.from_pixels(x0, y0, z0, x1, y1, z1)
+}
+
+priv fn clear_dyn_shape(dim: i32, p: Pos3) needs { marrow.WorldWrite } {
+    let empty: [content.QuarterBox; 0] = []
+    let _: bool = marrow.WorldWrite.set_block_shape(dim, p.x, p.y, p.z, 0u8, empty, 0u64)
+}
+
+priv fn set_shell_shape(dim: i32, sp: Pos3, core_dir: u8, core_r: u8, fam: u8) needs { marrow.WorldWrite } {
+    let cr: u8 = if core_r < 9u8 { 9u8 } else if core_r > 24u8 { 24u8 } else { core_r }
+    let (dx, dz): (i32, i32) = surround_offset(core_dir)
+    let ext: i16 = (cr - 8u8).to_i16()
+    let x0: i16 = if dx > 0i32 { 16i16 - ext } else { 0i16 }
+    let x1: i16 = if dx < 0i32 { ext } else { 16i16 }
+    let z0: i16 = if dz > 0i32 { 16i16 - ext } else { 0i16 }
+    let z1: i16 = if dz < 0i32 { ext } else { 16i16 }
+    let bx: [content.QuarterBox; 1] = [px_box(x0, 0i16, z0, x1, 16i16, z1)]
+    let pick_h: u64 = if fam < FAMILY_COUNT { mc_hash(family_log_path(fam)) } else { 0u64 }
+    let _: bool = marrow.WorldWrite.set_block_shape(dim, sp.x, sp.y, sp.z, marrow.BLOCK_SHAPE_CH_ALL, bx, pick_h)
+}
+
+priv fn push_sleeve_box(mut boxes: [content.QuarterBox; 9], mut cnt: u64, d: u8, lo: i16, hi: i16, sr: i16) {
+    let slo: i16 = 8i16 - sr
+    let shi: i16 = 8i16 + sr
+    let bx: content.QuarterBox = match d {
+        0u8 => px_box(slo, 0i16, slo, shi, lo, shi),
+        1u8 => px_box(slo, hi, slo, shi, 16i16, shi),
+        2u8 => px_box(slo, slo, 0i16, shi, shi, lo),
+        3u8 => px_box(slo, slo, hi, shi, shi, 16i16),
+        4u8 => px_box(0i16, slo, slo, lo, shi, shi),
+        _ => px_box(hi, slo, slo, 16i16, shi, shi),
+    }
+    if cnt < 9u64 {
+        boxes[cnt] = bx
+        cnt += 1u64
+    }
+}
+
+priv fn surface_root_neighbor_r(nt: StateTag, fam: u8, allow_branch: bool) -> u8 {
+    if nt.kind == SK_SURFACE_ROOT && nt.idx == fam {
+        return if nt.val > 8u8 { 8u8 } else { nt.val }
+    }
+    if allow_branch {
+        if nt.kind == SK_BRANCH && nt.idx == fam {
+            return if nt.val > 8u8 { 8u8 } else { nt.val }
+        }
+        if nt.kind == SK_TRUNK_SHELL {
+            return 8u8
+        }
+    }
+    0u8
+}
+
+/// Computes and installs the exact neighbor-aware multi-AABB `VoxelShape` via `WorldWrite.set_block_shape`
+/// for a branch, mangrove aerial root, stepped surface root, or `trunk_shell` at `(dim, p)`.
+pub fn sync_block_shape_at(mut c: StateCache, dim: i32, p: Pos3) needs { marrow.WorldRead, marrow.WorldWrite } {
     let t: StateTag = wt_get_tag(mut c, dim, p)
     if t.kind == SK_BRANCH {
-        let nm: u8 = compute_branch_conn_mask(mut c, dim, p, t.idx, t.val)
-        let want: u8 = if t.aux == 3u8 { nm & 3u8 } else { nm }
-        if want != t.mask {
-            let s: str = format_branch_state(t.idx, t.aux, t.val, want, (t.flags & 1u8) != 0u8, t.flags)
-            let _: bool = wt_set_name(mut c, dim, p, s)
+        if t.val == 0u8 || t.val >= 8u8 {
+            clear_dyn_shape(dim, p)
+            return
         }
+        let r: i16 = t.val.to_i16()
+        let lo: i16 = 8i16 - r
+        let hi: i16 = 8i16 + r
+        let boxes: [content.QuarterBox; 9] = [px_box(lo, lo, lo, hi, hi, hi); 9]
+        let cnt: u64 = 1u64
+        let d: u8 = 0u8
+        while d < 6u8 {
+            let nt: StateTag = wt_get_tag(mut c, dim, pos_step(p, d))
+            let nr: u8 = state_tag_conn_radius(nt, t.idx, d)
+            if nr > 0u8 {
+                let sr: u8 = if nr < t.val { nr } else { t.val }
+                push_sleeve_box(mut boxes, mut cnt, d, lo, hi, sr.to_i16())
+            }
+            d += 1u8
+        }
+        let _: bool = marrow.WorldWrite.set_block_shape(dim, p.x, p.y, p.z, marrow.BLOCK_SHAPE_CH_ALL, boxes[0u64..cnt], 0u64)
+    } else if t.kind == SK_AERIAL_ROOT {
+        if t.aux == 2u8 || t.val == 0u8 || t.val >= 8u8 {
+            clear_dyn_shape(dim, p)
+            return
+        }
+        let r: i16 = t.val.to_i16()
+        let lo: i16 = 8i16 - r
+        let hi: i16 = 8i16 + r
+        let boxes: [content.QuarterBox; 9] = [px_box(lo, lo, lo, hi, hi, hi); 9]
+        let cnt: u64 = 1u64
+        let d: u8 = 0u8
+        while d < 6u8 {
+            let nt: StateTag = wt_get_tag(mut c, dim, pos_step(p, d))
+            let nr: u8 = if nt.kind == SK_AERIAL_ROOT {
+                nt.val
+            } else if nt.kind == SK_ROOTY && nt.idx == SOIL_IDX_AERIAL_ROOTS {
+                if nt.aux > 0u8 { nt.aux } else { 4u8 }
+            } else if nt.kind == SK_BRANCH && nt.idx == FAM_MANGROVE && d == DIR_UP {
+                nt.val
+            } else if (nt.kind == SK_VANILLA_SOIL || nt.kind == SK_ROOTY) && d == DIR_DOWN {
+                8u8
+            } else {
+                0u8
+            }
+            if nr > 0u8 {
+                let sr: u8 = if nr < t.val { nr } else { t.val }
+                push_sleeve_box(mut boxes, mut cnt, d, lo, hi, sr.to_i16())
+            }
+            d += 1u8
+        }
+        let _: bool = marrow.WorldWrite.set_block_shape(dim, p.x, p.y, p.z, marrow.BLOCK_SHAPE_CH_ALL, boxes[0u64..cnt], 0u64)
+    } else if t.kind == SK_SURFACE_ROOT {
+        let ru: u8 = if t.val < 1u8 { 1u8 } else if t.val > 8u8 { 8u8 } else { t.val }
+        let r: i16 = ru.to_i16()
+        let lo: i16 = 8i16 - r
+        let hi: i16 = 8i16 + r
+        let boxes: [content.QuarterBox; 9] = [px_box(lo, 0i16, lo, hi, r, hi); 9]
+        let cnt: u64 = 1u64
+        let d: u8 = 2u8
+        while d < 6u8 {
+            let np: Pos3 = pos_step(p, d)
+            let mid_r: u8 = surface_root_neighbor_r(wt_get_tag(mut c, dim, np), t.idx, true)
+            let high_r: u8 = if mid_r == 0u8 { surface_root_neighbor_r(wt_get_tag(mut c, dim, pos_step(np, DIR_UP)), t.idx, true) } else { 0u8 }
+            let low_r: u8 = if mid_r == 0u8 && high_r == 0u8 { surface_root_neighbor_r(wt_get_tag(mut c, dim, pos_step(np, DIR_DOWN)), t.idx, false) } else { 0u8 }
+            let nr: u8 = if mid_r > 0u8 { mid_r } else if high_r > 0u8 { high_r } else { low_r }
+            if nr > 0u8 {
+                let sr: i16 = (if nr < ru { nr } else { ru }).to_i16()
+                let slo: i16 = 8i16 - sr
+                let shi: i16 = 8i16 + sr
+                if ru < 8u8 && cnt < 9u64 {
+                    boxes[cnt] = match d {
+                        2u8 => px_box(slo, 0i16, 0i16, shi, sr, lo),
+                        3u8 => px_box(slo, 0i16, hi, shi, sr, 16i16),
+                        4u8 => px_box(0i16, 0i16, slo, lo, sr, shi),
+                        _ => px_box(hi, 0i16, slo, 16i16, sr, shi),
+                    }
+                    cnt += 1u64
+                }
+                if high_r > 0u8 && cnt < 9u64 {
+                    let th: i16 = if sr < 1i16 { 1i16 } else if sr > 8i16 { 8i16 } else { sr }
+                    boxes[cnt] = match d {
+                        2u8 => px_box(slo, sr, 0i16, shi, 16i16, th),
+                        3u8 => px_box(slo, sr, 16i16 - th, shi, 16i16, 16i16),
+                        4u8 => px_box(0i16, sr, slo, th, 16i16, shi),
+                        _ => px_box(16i16 - th, sr, slo, 16i16, 16i16, shi),
+                    }
+                    cnt += 1u64
+                }
+            }
+            d += 1u8
+        }
+        let _: bool = marrow.WorldWrite.set_block_shape(dim, p.x, p.y, p.z, marrow.BLOCK_SHAPE_CH_ALL, boxes[0u64..cnt], 0u64)
+    } else if t.kind == SK_TRUNK_SHELL {
+        let cp: Pos3 = shell_core_pos(p, t)
+        let ct: StateTag = wt_get_tag(mut c, dim, cp)
+        if ct.kind == SK_BRANCH && ct.val > 8u8 {
+            set_shell_shape(dim, p, t.idx, ct.val, ct.idx)
+        }
+    }
+}
+
+/// Refreshes the dynamic shape (and aerial-root multipart mask) of a single block at `(dim, p)`.
+pub fn refresh_conn_at(mut c: StateCache, dim: i32, p: Pos3) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let t: StateTag = wt_get_tag(mut c, dim, p)
+    if t.kind == SK_BRANCH || t.kind == SK_SURFACE_ROOT || t.kind == SK_TRUNK_SHELL {
+        sync_block_shape_at(mut c, dim, p)
     } else if t.kind == SK_AERIAL_ROOT {
         let nm: u8 = compute_aerial_conn_mask(mut c, dim, p, t.val)
         if nm != t.mask {
             let s: str = format_aerial_root_state(t.idx == 1u8, t.val, t.aux, nm, (t.flags & 1u8) != 0u8)
             let _: bool = wt_set_name(mut c, dim, p, s)
         }
+        sync_block_shape_at(mut c, dim, p)
     }
 }
 
@@ -316,8 +587,11 @@ pub fn refresh_neighbor_conns(mut c: StateCache, dim: i32, p: Pos3) needs { marr
     }
 }
 
-/// Places or clears the 8 surrounding `trunk_shell` blocks for a thick branch at `(dim, p)`.
+/// Places or clears the 8 surrounding `trunk_shell` blocks for a thick branch at `(dim, p)`,
+/// installing exact per-position protrusion shapes via `WorldWrite.set_block_shape`.
 pub fn sync_trunk_shells(mut c: StateCache, dim: i32, p: Pos3, radius: u8) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let ct: StateTag = wt_get_tag(mut c, dim, p)
+    let fam: u8 = if ct.kind == SK_BRANCH { ct.idx } else { IDX_NONE }
     let s: u8 = 0u8
     while s < 8u8 {
         let (dx, dz): (i32, i32) = surround_offset(s)
@@ -327,9 +601,12 @@ pub fn sync_trunk_shells(mut c: StateCache, dim: i32, p: Pos3, radius: u8) needs
         if radius > 8u8 {
             if state_tag_is_free(st) || (st.kind == SK_TRUNK_SHELL && st.idx == toward_core) {
                 let wl: bool = st.kind == SK_WATER || (st.kind == SK_TRUNK_SHELL && (st.flags & 1u8) != 0u8)
-                let _: bool = wt_set_name(mut c, dim, sp, format_shell_state(toward_core, radius, wl))
+                if wt_set_name(mut c, dim, sp, format_shell_state(toward_core, radius, wl)) {
+                    set_shell_shape(dim, sp, toward_core, radius, fam)
+                }
             }
         } else if st.kind == SK_TRUNK_SHELL && st.idx == toward_core {
+            clear_dyn_shape(dim, sp)
             wt_set_id(mut c, dim, sp, 0u32)
         }
         s += 1u8
@@ -371,8 +648,9 @@ pub fn set_branch_at(
         }
     }
     let wl: bool = (prev.kind == SK_WATER && prev.val == 1u8) || ((prev.flags & 1u8) != 0u8 && prev.kind == SK_BRANCH)
-    let mask: u8 = if sync_neighbors { compute_branch_conn_mask(mut c, dim, p, fam, actual_r) } else { 0u8 }
-    let nm: str = format_branch_state(fam, variant, actual_r, mask, wl, heart_flags)
+    let _ = cfg
+    let _ = apply_hardness
+    let nm: str = format_branch_state(fam, variant, actual_r, 0u8, wl, heart_flags)
     if !wt_set_name(mut c, dim, p, nm) {
         return 0u8
     }
@@ -380,12 +658,8 @@ pub fn set_branch_at(
         sync_trunk_shells(mut c, dim, p, actual_r)
     }
     if sync_neighbors {
+        sync_block_shape_at(mut c, dim, p)
         refresh_neighbor_conns(mut c, dim, p)
-    }
-    if apply_hardness {
-        let h: f32 = branch_hardness(2.0f32, actual_r, cfg.tree_hardness_multiplier, cfg.max_tree_hardness)
-        let mult: f32 = clamp_f32(2.0f32 / h, 0.05f32, 16.0f32)
-        let _: bool = marrow.set_pos_break_speed(dim, p.x, p.y, p.z, mult, 0u8)
     }
     actual_r
 }
@@ -425,6 +699,9 @@ pub fn place_rooty_soil(
     }
     let k: PosKey = pos_key(dim, p.x, p.y, p.z)
     store.root_species.insert(k, species_idx)
+    if soil_idx != SOIL_IDX_AERIAL_ROOTS {
+        queue_root_tint(mut c, k, rooty_tint_rgba(species_idx, soil_idx == SOIL_IDX_WATER))
+    }
     true
 }
 
@@ -437,7 +714,9 @@ pub fn decay_rooty_soil(
     to_podzol: bool,
 ) needs { marrow.WorldRead, marrow.WorldWrite } {
     let t: StateTag = wt_get_tag(mut c, dim, p)
-    let _ = store.root_species.remove(pos_key(dim, p.x, p.y, p.z))
+    let rk: PosKey = pos_key(dim, p.x, p.y, p.z)
+    let _ = store.root_species.remove(rk)
+    queue_root_tint(mut c, rk, 0u32)
     if t.kind != SK_ROOTY {
         return
     }
@@ -670,7 +949,11 @@ pub fn try_place_leaf(
     } else {
         leaves_idx
     }
-    wt_set_name(mut c, dim, p, format_leaves_state(use_lv, hydro, false, false))
+    let ok: bool = wt_set_name(mut c, dim, p, format_leaves_state(use_lv, hydro, false, false))
+    if ok && !ls.is_wart {
+        queue_leaf_coll(mut c, pos_key(dim, p.x, p.y, p.z), true)
+    }
+    ok
 }
 
 /// Stamps a small hydration ring of leaves around a newly created twig at `(dim, p)`.
@@ -812,6 +1095,9 @@ pub fn age_leaf(
     }
     let new_h: u8 = solve_leaf_hydration(mut c, dim, p, t.idx)
     if new_h == 0u8 {
+        if !ls.is_wart {
+            queue_leaf_coll(mut c, pos_key(dim, p.x, p.y, p.z), false)
+        }
         wt_set_id(mut c, dim, p, 0u32)
         // Occasional seed drop on natural decay.
         if ls.seed_species != IDX_NONE {
@@ -819,7 +1105,7 @@ pub fn age_leaf(
             if sp.drop_seeds && sp.seed_idx != IDX_NONE {
                 let ch: f32 = clamp_f32((0.015625f64 * cfg.leaves_seed_drop_rate).to_f32(), 0.0f32, 1.0f32)
                 if rng_next_f32(mut rng) < ch {
-                    drop_items_split(dim, block_center(p), dt_hash(seed_item_path(sp.seed_idx)), 1u32, 0u32)
+                    let _ = drop_items_split(dim, block_center(p), dt_hash(seed_item_path(sp.seed_idx)), 1u32, 0u32)
                 }
             }
         }
@@ -1008,7 +1294,7 @@ pub fn grow_pulse(
         // Voluntary seed drop chance.
         if sp.drop_seeds && sp.seed_idx != IDX_NONE && cfg.voluntary_seed_drop_rate > 0.0f64 {
             if rng_next_f32(mut rng) < cfg.voluntary_seed_drop_rate.to_f32() {
-                drop_items_split(dim, block_center(pos3(tip_pos.x, tip_pos.y - 1i32, tip_pos.z)), dt_hash(seed_item_path(sp.seed_idx)), 1u32, 0u32)
+                let _ = drop_items_split(dim, block_center(pos3(tip_pos.x, tip_pos.y - 1i32, tip_pos.z)), dt_hash(seed_item_path(sp.seed_idx)), 1u32, 0u32)
             }
         }
     }
@@ -1321,18 +1607,26 @@ pub fn fell_from_node(
         let dy: i32 = bp.y - cut.y
         let dz: i32 = bp.z - cut.z
         if vis.len() < MAX_FALLING_BLOCKS && dx >= -64i32 && dx <= 64i32 && dy >= -32i32 && dy <= 120i32 && dz >= -64i32 && dz <= 64i32 {
-            // Strip the cut-face connection sleeve on the root-most block so it doesn't poke below the pivot.
-            let use_sid: u32 = if bi == 0u64 && root_dir < 6u8 && (bt.mask & (1u8 << root_dir)) != 0u8 {
-                let cm: u8 = bt.mask & (0x3Fu8 ^ (1u8 << root_dir))
-                resolve_state_id(mut c, format_branch_state(bt.idx, bt.aux, bt.val, cm, false, bt.flags)) ?? bsid
-            } else {
-                bsid
+            // Pack the 6-way subtree connection mask into bits 1..=6 so FallingTreeEntity renders gap-free sleeves.
+            let cm: u8 = 0u8
+            if bt.val < 8u8 {
+                let cd: u8 = 0u8
+                while cd < 6u8 {
+                    if visited.contains(pos_step(bp, cd)) || (bi == 0u64 && cd == DIR_DOWN && root_dir == DIR_DOWN) {
+                        cm = cm | (1u8 << cd)
+                    }
+                    cd += 1u8
+                }
             }
-            vis.push(FallBlock { dx: dx.to_i8(), dy: dy.to_i8(), dz: dz.to_i8(), is_leaf: 0u8, state_id: use_sid })
+            vis.push(FallBlock { dx: dx.to_i8(), dy: dy.to_i8(), dz: dz.to_i8(), is_leaf: (cm << 1u8), state_id: bsid })
+        }
+        if bt.aux == 3u8 {
+            let _ = unbind_and_remove_heart(mut store, pos_key(dim, bp.x, bp.y, bp.z))
         }
         if bt.val > 8u8 {
             sync_trunk_shells(mut c, dim, bp, 1u8)
         }
+        clear_dyn_shape(dim, bp)
         wt_set_id(mut c, dim, bp, 0u32)
         bi += 1u64
     }
@@ -1370,6 +1664,9 @@ pub fn fell_from_node(
             } else if sp.drop_seeds && sp.seed_idx != IDX_NONE && rng_next_f32(mut rng) < seed_chance {
                 push_pending_drop(mut drops, dt_hash(seed_item_path(sp.seed_idx)), 1u32)
             }
+        }
+        if !leaves_spec(lt.idx).is_wart {
+            queue_leaf_coll(mut c, pos_key(dim, lp.x, lp.y, lp.z), false)
         }
         wt_set_id(mut c, dim, lp, 0u32)
         li += 1u64
@@ -1470,7 +1767,7 @@ pub fn fell_from_node(
     let drop_p: marrow.Vec3d = block_center(cut)
     let di: u64 = 0u64
     while di < drops.len() {
-        drop_items_split(dim, drop_p, drops[di].item_hash, drops[di].count, 0u32)
+        let _ = drop_or_queue(mut store, dim, cut, drop_p, drops[di].item_hash, drops[di].count)
         di += 1u64
     }
     FellResult { felled: true, cut_radius: cut_r, raw_voxels: raw_vox, spawned_id: 0u64, vis_blocks: Vec.new<FallBlock>() }
@@ -1497,8 +1794,16 @@ pub fn kill_tree(mut c: StateCache, mut store: DtStore, dim: i32, root_pos: Pos3
             let bp: Pos3 = q[head]
             head += 1u64
             let bt: StateTag = wt_get_tag(mut c, dim, bp)
-            if bt.kind == SK_BRANCH && bt.val > 8u8 {
-                sync_trunk_shells(mut c, dim, bp, 1u8)
+            if bt.kind == SK_BRANCH {
+                if bt.aux == 3u8 {
+                    let _ = unbind_and_remove_heart(mut store, pos_key(dim, bp.x, bp.y, bp.z))
+                }
+                if bt.val > 8u8 {
+                    sync_trunk_shells(mut c, dim, bp, 1u8)
+                }
+                clear_dyn_shape(dim, bp)
+            } else if bt.kind == SK_LEAVES && !leaves_spec(bt.idx).is_wart {
+                queue_leaf_coll(mut c, pos_key(dim, bp.x, bp.y, bp.z), false)
             }
             let d: u8 = 0u8
             while d < 6u8 {
@@ -1552,6 +1857,45 @@ pub fn strip_branch(
     true
 }
 
+/// Pure check for whether a `DendroPotion` substance can apply to a tree at `(dim, p)`.
+pub fn can_apply_dendro_potion(
+    mut c: StateCache,
+    store: DtStore,
+    dim: i32,
+    p: Pos3,
+    potion_idx: u8,
+) -> bool needs { marrow.WorldRead } {
+    let .Some((root_pos, _)) = find_root_node(mut c, dim, p) else {
+        return false
+    }
+    let rt: StateTag = wt_get_tag(mut c, dim, root_pos)
+    if rt.kind != SK_ROOTY {
+        return false
+    }
+    if potion_idx == POTION_DEPLETION {
+        return rt.val > 0u8
+    }
+    if potion_idx == POTION_MEGA {
+        let sp_idx: u8 = get_exact_species(mut c, store, dim, root_pos)
+        return sp_idx != IDX_NONE && species_spec(sp_idx).mega_species != IDX_NONE
+    }
+    if potion_idx == POTION_BURGEONING {
+        if store.effectors.len() >= MAX_ACTIVE_EFFECTORS {
+            return false
+        }
+        let rk: PosKey = pos_key(dim, root_pos.x, root_pos.y, root_pos.z)
+        let i: u64 = 0u64
+        while i < store.effectors.len() {
+            if store.effectors[i].root == rk {
+                return false
+            }
+            i += 1u64
+        }
+        return true
+    }
+    false
+}
+
 /// Applies a `DendroPotion` substance (`1=Depletion, 2=Mega, 3=Burgeoning`) to a tree at `(dim, p)`.
 pub fn apply_dendro_potion(
     mut c: StateCache,
@@ -1586,7 +1930,7 @@ pub fn apply_dendro_potion(
         if mega == IDX_NONE { return false }
         let ok: bool = place_rooty_soil(mut c, mut store, dim, root_pos, mega, rt.val, rt.aux)
         if ok {
-            let _: bool = marrow.WorldWrite.spawn_particle(dim, mc_hash("happy_villager"), cp, dv, 0.1f32, 12u32, 0u64, 0u32)
+            let _: bool = marrow.WorldWrite.spawn_particle(dim, mc_hash("dragon_breath"), cp, dv, 0.08f32, 16u32, 0u64, 0u32)
         }
         return ok
     }
@@ -1612,7 +1956,7 @@ pub fn apply_dendro_potion(
             0u64
         }
         store.effectors.push(LingeringEffector { root: rk, entity_bits: eb, ticks: 0u32, pulses_done: 0u32, max_pulses: 64u32 })
-        let _: bool = marrow.WorldWrite.spawn_particle(dim, mc_hash("happy_villager"), cp, dv, 0.1f32, 12u32, 0u64, 0u32)
+        let _: bool = marrow.WorldWrite.spawn_particle(dim, mc_hash("effect"), cp, dv, 0.1f32, 16u32, 0x22FF_44FFu64, 0u32)
         return true
     }
     false

@@ -209,14 +209,22 @@ pub fn generate_from_jocode(
         let prev_t: StateTag = wt_get_tag(mut c, dim, nd.pos)
         let wl: bool = prev_t.kind == SK_WATER && prev_t.val == 1u8
         let _: bool = wt_set_name(mut c, dim, nd.pos, format_branch_state(sp.family, variant, nd.radius, mask, wl, hflags))
+        if is_heart {
+            let _ = store_add_heart(mut store, pos_key(dim, nd.pos.x, nd.pos.y, nd.pos.z))
+        }
         if nd.radius > 8u8 {
             sync_trunk_shells(mut c, dim, nd.pos, nd.radius)
         }
-        if !world_gen {
-            let h: f32 = branch_hardness(2.0f32, nd.radius, cfg.tree_hardness_multiplier, cfg.max_tree_hardness)
-            let _: bool = marrow.set_pos_break_speed(dim, nd.pos.x, nd.pos.y, nd.pos.z, clamp_f32(2.0f32 / h, 0.05f32, 16.0f32), 0u8)
-        }
         ni += 1u64
+    }
+    if !world_gen {
+        ni = 0u64
+        while ni < nodes.len() {
+            if nodes[ni].radius < 8u8 {
+                sync_block_shape_at(mut c, dim, nodes[ni].pos)
+            }
+            ni += 1u64
+        }
     }
 
     // 5. Stamp `LeafClusters` around every twig (`child_count == 0`) into a sparse `leaf_map` (max hydration).
@@ -386,13 +394,41 @@ priv fn apply_post_gen_features(
         let d: u8 = 2u8
         while d < 6u8 {
             if rng_next_f32(mut rng) < 0.75f32 {
-                let rp: Pos3 = pos3(root_pos.x + dir_dx(d) * start_dist, root_pos.y + 1i32, root_pos.z + dir_dz(d) * start_dist)
+                let rx: i32 = root_pos.x + dir_dx(d) * start_dist
+                let rz: i32 = root_pos.z + dir_dz(d) * start_dist
+                let ry: i32 = root_pos.y + 1i32
+                if state_tag_is_free(wt_get_tag(mut c, dim, pos3(rx, ry - 1i32, rz))) {
+                    ry -= 1i32
+                }
+                let rp: Pos3 = pos3(rx, ry, rz)
                 let below: StateTag = wt_get_tag(mut c, dim, pos_step(rp, DIR_DOWN))
                 let here_t: StateTag = wt_get_tag(mut c, dim, rp)
                 if (state_tag_is_free(here_t) || here_t.kind == SK_TRUNK_SHELL) && !state_tag_is_free(below) {
                     let rr: u8 = if base_r >= 12u8 { 5u8 } else { 3u8 }
-                    let opp_bit: u8 = 1u8 << (dir_opp(d) - 2u8)
-                    let _: bool = wt_set_name(mut c, dim, rp, format_surface_root_state(sp.family, rr, opp_bit, false))
+                    if wt_set_name(mut c, dim, rp, format_surface_root_state(sp.family, rr, 0u8, here_t.kind == SK_WATER)) {
+                        if !world_gen {
+                            sync_block_shape_at(mut c, dim, rp)
+                        }
+                        if rr >= 4u8 && rng_next_f32(mut rng) < 0.65f32 {
+                            let rx2: i32 = rx + dir_dx(d)
+                            let rz2: i32 = rz + dir_dz(d)
+                            let ry2: i32 = ry
+                            if state_tag_is_free(wt_get_tag(mut c, dim, pos3(rx2, ry2 - 1i32, rz2))) {
+                                ry2 -= 1i32
+                            } else if !state_tag_is_free(wt_get_tag(mut c, dim, pos3(rx2, ry2, rz2))) {
+                                ry2 += 1i32
+                            }
+                            let rp2: Pos3 = pos3(rx2, ry2, rz2)
+                            let h2: StateTag = wt_get_tag(mut c, dim, rp2)
+                            let b2: StateTag = wt_get_tag(mut c, dim, pos_step(rp2, DIR_DOWN))
+                            if state_tag_is_free(h2) && !state_tag_is_free(b2) {
+                                if wt_set_name(mut c, dim, rp2, format_surface_root_state(sp.family, rr - 2u8, 0u8, h2.kind == SK_WATER)) && !world_gen {
+                                    sync_block_shape_at(mut c, dim, rp)
+                                    sync_block_shape_at(mut c, dim, rp2)
+                                }
+                            }
+                        }
+                    }
                 }
             }
             d += 1u8
@@ -544,6 +580,35 @@ priv fn apply_post_gen_features(
     }
 }
 
+/// Finds the highest motion-blocking non-leaf ground block Y in `[48..=271]` from the
+/// synchronously ingested `WorldRead` chunk mirror (avoids `heightmap_y` returning `.None`
+/// on a promoting `activeChunkGenTarget` chunk during `HOOK_CHUNK_GEN`).
+priv fn find_overworld_surface_y(mut c: StateCache, dim: i32, x: i32, z: i32) -> Option<i32> needs { marrow.WorldRead } {
+    if marrow.WorldRead.heightmap_y(dim, marrow.HEIGHTMAP_MOTION_BLOCKING_NO_LEAVES, x, z) is .Some(hy) {
+        return .Some(hy - 1i32)
+    }
+    let col: [u32; 224] = [0u32; 224]
+    let got: u32 = marrow.WorldRead.get_blocks(dim, x, 48i32, z, 1u32, 224u32, 1u32, mut col)
+    if got < 224u32 {
+        return .None
+    }
+    let dy: i32 = 223i32
+    while dy >= 0i32 {
+        let sid: u32 = col[dy.to_u64()]
+        if sid != 0u32 && sid != 0xFFFF_FFFFu32 {
+            let t: StateTag = tag_of_state(mut c, sid)
+            if t.kind != SK_AIR && t.kind != SK_REPLACEABLE && t.kind != SK_LEAVES
+                && t.kind != SK_BRANCH && t.kind != SK_SAPLING && t.kind != SK_TRUNK_SHELL
+                && t.kind != SK_SURFACE_ROOT && t.kind != SK_APPLE && t.kind != SK_COCOA
+            {
+                return .Some(48i32 + dy)
+            }
+        }
+        dy -= 1i32
+    }
+    .None
+}
+
 /// Generates deterministic Poisson-disc dynamic trees in chunk `(dim, cx, cz)` during `HOOK_CHUNK_GEN`.
 pub fn generate_chunk_trees(
     mut c: StateCache,
@@ -569,10 +634,7 @@ pub fn generate_chunk_trees(
         i += 1u64
         let rng: Rng = rng_new(world_seed ^ coord_hash(disc.x, dim, disc.z, store.coord_xor))
         let gy_opt: Option<i32> = if dim == 0i32 {
-            match marrow.WorldRead.heightmap_y(dim, marrow.HEIGHTMAP_MOTION_BLOCKING_NO_LEAVES, disc.x, disc.z) {
-                .Some(hy) => .Some(hy - 1i32),
-                .None => .None,
-            }
+            find_overworld_surface_y(mut c, dim, disc.x, disc.z)
         } else {
             // Subterranean nether ground finder (scan 32..100 for nylium with >= 6 air above).
             let found: Option<i32> = .None
@@ -592,12 +654,18 @@ pub fn generate_chunk_trees(
             found
         }
         let .Some(gy) = gy_opt else { continue }
-        let prof: BiomeProfile = biome_profile_at(c, dim, disc.x, gy + 1i32, disc.z)
+        let prof0: BiomeProfile = biome_profile_at(c, dim, disc.x, gy, disc.z)
+        let prof: BiomeProfile = if prof0.chance > 0.0f32 { prof0 } else { biome_profile_at(c, dim, disc.x, gy + 1i32, disc.z) }
         if prof.chance <= 0.0f32 {
             continue
         }
         let noise: f32 = value_noise_2d(world_seed ^ 0x4445_4E53u64, disc.x, disc.z, 1.0f32 / 96.0f32)
-        let dens: f32 = clamp_f32(noise * prof.density_mul + prof.density_add, 0.0f32, 1.0f32)
+        let raw_dens: f32 = if prof.forestness >= 0.8f32 {
+            0.65f32 + noise * 0.35f32 * prof.density_mul + prof.density_add
+        } else {
+            noise * prof.density_mul + prof.density_add
+        }
+        let dens: f32 = clamp_f32(raw_dens, 0.0f32, 1.0f32)
         if rng_next_f32(mut rng) >= prof.chance * dens {
             continue
         }
@@ -793,8 +861,9 @@ pub fn tick_falling_trees(
                     z: ft.base.z.to_f64() + 0.5f64 + rz,
                 }
                 let di: u64 = 0u64
+                let dp_blk: Pos3 = pos3(std.f64.floor(dp.x).to_i32(), std.f64.floor(dp.y).to_i32(), std.f64.floor(dp.z).to_i32())
                 while di < ft.drops.len() {
-                    drop_items_split(ft.dim, dp, ft.drops[di].item_hash, ft.drops[di].count, 0u32)
+                    let _ = drop_or_queue(mut store, ft.dim, dp_blk, dp, ft.drops[di].item_hash, ft.drops[di].count)
                     di += 1u64
                 }
                 ft.drops.clear()
@@ -848,10 +917,10 @@ pub fn tick_effectors(
         if alive {
             if (ef.ticks % 8u32) == 0u32 {
                 let _: bool = marrow.WorldWrite.spawn_particle(
-                    ef.root.dim, mc_hash("happy_villager"),
+                    ef.root.dim, mc_hash("effect"),
                     block_center(pos_step(rp, DIR_UP)),
                     marrow.Vec3d { x: 0.5f64, y: 0.5f64, z: 0.5f64 },
-                    0.05f32, 3u32, 0u64, 0u32,
+                    0.05f32, 4u32, 0x22FF_44FFu64, 0u32,
                 )
             }
             if (ef.ticks % 24u32) == 0u32 {
@@ -996,6 +1065,307 @@ pub fn clean_trees_in_chunks(
     }
     removed
 }
+
+/// Returns `true` if `pale_oak_creaking_heart_branch` at `(dim, p)` touches at least 2 orthogonal branch blocks.
+pub fn creaking_heart_has_logs(mut c: StateCache, dim: i32, p: Pos3) -> bool needs { marrow.WorldRead } {
+    let cnt: u8 = 0u8
+    let d: u8 = 0u8
+    while d < 6u8 {
+        if wt_get_tag(mut c, dim, pos_step(p, d)).kind == SK_BRANCH {
+            cnt += 1u8
+            if cnt >= 2u8 {
+                return true
+            }
+        }
+        d += 1u8
+    }
+    false
+}
+
+priv fn any_player_within(dim: i32, p: Pos3, radius: f64) -> bool needs { marrow.WorldRead } {
+    let pids: [u32; 64] = [0u32; 64]
+    let n: u32 = marrow.WorldRead.player_list(mut pids)
+    let r2: f64 = radius * radius
+    let cx: f64 = p.x.to_f64() + 0.5f64
+    let cy: f64 = p.y.to_f64() + 0.5f64
+    let cz: f64 = p.z.to_f64() + 0.5f64
+    let i: u64 = 0u64
+    while i < n.to_u64() && i < 64u64 {
+        let pid: u32 = pids[i]
+        if pid != 0u32 && marrow.WorldRead.player_dim(pid) == dim {
+            if marrow.WorldRead.player_pose(pid) is .Some((pp, _, _)) {
+                let dx: f64 = pp.x - cx
+                let dy: f64 = pp.y - cy
+                let dz: f64 = pp.z - cz
+                if dx * dx + dy * dy + dz * dz <= r2 {
+                    return true
+                }
+            }
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn find_creaking_spawn_pos(mut c: StateCache, dim: i32, heart: Pos3, mut rng: Rng) -> Option<marrow.Vec3d> needs { marrow.WorldRead } {
+    let attempt: u32 = 0u32
+    while attempt < 20u32 {
+        let (dx, dz): (i32, i32) = if attempt < 4u32 {
+            let d: u8 = 2u8 + attempt.to_u8()
+            (dir_dx(d) * 3i32, dir_dz(d) * 3i32)
+        } else {
+            let rx: i32 = rng_next_u32(mut rng, 15u32).to_i32() - 7i32
+            let rz: i32 = rng_next_u32(mut rng, 15u32).to_i32() - 7i32
+            (rx, rz)
+        }
+        attempt += 1u32
+        if dx * dx + dz * dz < 4i32 {
+            continue
+        }
+        let sx: i32 = heart.x + dx
+        let sz: i32 = heart.z + dz
+        let dy: i32 = 3i32
+        while dy >= -5i32 {
+            let sy: i32 = heart.y + dy
+            let g: StateTag = wt_get_tag(mut c, dim, pos3(sx, sy - 1i32, sz))
+            if !state_tag_is_free(g) && g.kind != SK_LEAVES && g.kind != SK_BRANCH && g.kind != SK_TRUNK_SHELL {
+                let a0: StateTag = wt_get_tag(mut c, dim, pos3(sx, sy, sz))
+                let a1: StateTag = wt_get_tag(mut c, dim, pos3(sx, sy + 1i32, sz))
+                let a2: StateTag = wt_get_tag(mut c, dim, pos3(sx, sy + 2i32, sz))
+                if (a0.kind == SK_AIR || a0.kind == SK_REPLACEABLE) && a1.kind == SK_AIR && a2.kind == SK_AIR {
+                    return .Some(marrow.Vec3d { x: sx.to_f64() + 0.5f64, y: sy.to_f64(), z: sz.to_f64() + 0.5f64 })
+                }
+            }
+            dy -= 1i32
+        }
+    }
+    .None
+}
+
+/// Ticks all tracked `pale_oak_creaking_heart_branch` entries (called every 20 server ticks):
+/// updates `uprooted`/`dormant`/`awake`, spawns and binds a vanilla `Creaking` via
+/// `WorldWrite.entity_bind_home` at night near a player, and tears it down by day or on removal.
+pub fn tick_creaking_hearts(
+    mut c: StateCache,
+    mut store: DtStore,
+    cfg: DtConfig,
+    mut rng: Rng,
+) -> bool needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    if store.hearts.is_empty() {
+        return false
+    }
+    let old: Vec<CreakingHeartEntry> = std.mem.replace<Vec<CreakingHeartEntry>>(mut store.hearts, Vec.new<CreakingHeartEntry>())
+    let keep: Vec<CreakingHeartEntry> = Vec.with_capacity<CreakingHeartEntry>(old.len())
+    let dirty: bool = false
+    let i: u64 = 0u64
+    while i < old.len() {
+        let h: CreakingHeartEntry = old[i]
+        i += 1u64
+        let dim: i32 = h.pos.dim
+        let p: Pos3 = pos3(h.pos.x, h.pos.y, h.pos.z)
+        if !any_player_within(dim, p, 64.0f64) {
+            if h.creaking_bits != 0u64 {
+                let _: bool = marrow.WorldWrite.entity_bind_home(ai.EntityId { bits: h.creaking_bits }, dim, p.x, p.y, p.z, false)
+                h.creaking_bits = 0u64
+            }
+            keep.push(h)
+            continue
+        }
+        let t: StateTag = wt_get_tag(mut c, dim, p)
+        if t.kind != SK_BRANCH || t.aux != 3u8 {
+            if h.creaking_bits != 0u64 {
+                let _: bool = marrow.WorldWrite.entity_bind_home(ai.EntityId { bits: h.creaking_bits }, dim, p.x, p.y, p.z, false)
+            }
+            dirty = true
+            continue
+        }
+        let has_logs: bool = creaking_heart_has_logs(mut c, dim, p)
+        let (is_night, is_peaceful): (bool, bool) = match marrow.WorldRead.world_info(dim) {
+            .Some(wi) => {
+                let tod: i64 = ((wi.day_time % 24000i64) + 24000i64) % 24000i64
+                ((tod >= 12600i64 && tod <= 23400i64) || wi.thunder > 0.5f32, wi.difficulty == 0u8)
+            },
+            .None => (false, true),
+        }
+        let want_cv: u8 = if !has_logs { 0u8 } else if is_night { 2u8 } else { 1u8 }
+        let cur_cv: u8 = (t.flags >> 2u8) & 3u8
+        if want_cv != cur_cv {
+            let nf: u8 = (t.flags & 3u8) | (want_cv << 2u8)
+            let _ = set_branch_at(mut c, cfg, dim, p, t.idx, 3u8, t.val, nf, true, false)
+        }
+        if want_cv != 2u8 || is_peaceful {
+            if h.creaking_bits != 0u64 {
+                if h.pending_bind > 0u8 {
+                    let _: bool = marrow.WorldWrite.entity_despawn(ai.EntityId { bits: h.creaking_bits })
+                } else {
+                    let _: bool = marrow.WorldWrite.entity_bind_home(ai.EntityId { bits: h.creaking_bits }, dim, p.x, p.y, p.z, false)
+                }
+                h.creaking_bits = 0u64
+                h.pending_bind = 0u8
+            }
+            h.spawn_cooldown = 0u32
+            keep.push(h)
+            continue
+        }
+        // Awake and non-peaceful: wait for pending bind, verify existing bound Creaking, or queue a new spawn.
+        if h.pending_bind > 0u8 {
+            keep.push(h)
+            continue
+        }
+        if h.creaking_bits != 0u64 {
+            let eid: ai.EntityId = ai.EntityId { bits: h.creaking_bits }
+            let still_ok: bool = match marrow.WorldRead.entity_get(eid) {
+                .Some(info) => {
+                    let dx: f64 = info.pos.x - (p.x.to_f64() + 0.5f64)
+                    let dy: f64 = info.pos.y - (p.y.to_f64() + 0.5f64)
+                    let dz: f64 = info.pos.z - (p.z.to_f64() + 0.5f64)
+                    info.dim == dim && (info.flags & marrow.ENTITY_FLAG_DEAD) == 0u32 && (dx * dx + dy * dy + dz * dz) <= 1156.0f64
+                },
+                .None => {
+                    // If still holding a transient handle, check if a live Creaking is within 34 blocks and re-verify.
+                    if (h.creaking_bits >> 32u64) != 0u64 {
+                        let ebuf: [ai.EntityId; 16] = [ai.ENTITY_NULL; 16]
+                        let mn: marrow.Vec3d = marrow.Vec3d { x: p.x.to_f64() - 34.0f64, y: p.y.to_f64() - 16.0f64, z: p.z.to_f64() - 34.0f64 }
+                        let mx: marrow.Vec3d = marrow.Vec3d { x: p.x.to_f64() + 34.0f64, y: p.y.to_f64() + 16.0f64, z: p.z.to_f64() + 34.0f64 }
+                        let ec: u32 = marrow.WorldRead.entity_query_box(dim, mn, mx, mut ebuf)
+                        let ch: u64 = mc_hash("creaking")
+                        let found_live: bool = false
+                        let ei: u64 = 0u64
+                        while ei < ec.to_u64() && ei < 16u64 {
+                            if marrow.WorldRead.entity_get(ebuf[ei]) is .Some(ci) {
+                                if ci.type_hash == ch && (ci.flags & marrow.ENTITY_FLAG_DEAD) == 0u32 {
+                                    h.creaking_bits = ebuf[ei].bits
+                                    found_live = true
+                                    break
+                                }
+                            }
+                            ei += 1u64
+                        }
+                        found_live
+                    } else {
+                        false
+                    }
+                },
+            }
+            if !still_ok {
+                let _: bool = marrow.WorldWrite.entity_bind_home(eid, dim, p.x, p.y, p.z, false)
+                h.creaking_bits = 0u64
+                h.spawn_cooldown = 40u32
+            }
+        } else if h.spawn_cooldown > 0u32 {
+            h.spawn_cooldown = if h.spawn_cooldown > 20u32 { h.spawn_cooldown - 20u32 } else { 0u32 }
+        } else if any_player_within(dim, p, 32.0f64) {
+            if find_creaking_spawn_pos(mut c, dim, p, mut rng) is .Some(sp_pos) {
+                // spawn_entity_nbt is queued until end-of-tick; bind via entity_bind_home on the next tick.
+                let eid: ai.EntityId = marrow.WorldWrite.spawn_entity_nbt(dim, sp_pos, mc_hash("creaking"), "{}")
+                if eid.bits != 0u64 {
+                    h.creaking_bits = eid.bits
+                    h.pending_bind = 10u8
+                    h.spawn_at = pos3(floor_i32(sp_pos.x), floor_i32(sp_pos.y), floor_i32(sp_pos.z))
+                } else {
+                    h.spawn_cooldown = 60u32
+                }
+            } else {
+                h.spawn_cooldown = 40u32
+            }
+        }
+        keep.push(h)
+    }
+    store.hearts = move keep
+    dirty
+}
+
+/// Completes deferred `WorldWrite.entity_bind_home` calls for `Creaking` mobs queued by `spawn_entity_nbt`
+/// on an earlier server tick (once the host flushes `SUB_SPAWN_ENTITY_NBT`).
+pub fn flush_pending_creaking_binds(mut store: DtStore) needs { marrow.Core, marrow.WorldWrite } {
+    let i: u64 = 0u64
+    while i < store.hearts.len() {
+        let h: CreakingHeartEntry = store.hearts[i]
+        if h.pending_bind > 0u8 && h.creaking_bits != 0u64 {
+            let eid: ai.EntityId = ai.EntityId { bits: h.creaking_bits }
+            let p: Pos3 = pos3(h.pos.x, h.pos.y, h.pos.z)
+            if marrow.WorldWrite.entity_bind_home(eid, h.pos.dim, p.x, p.y, p.z, true) {
+                h.pending_bind = 0u8
+                marrow.WorldWrite.play_sound(mc_hash("block.creaking_heart.spawn"), 0u64, h.pos.dim, block_center(p), 1.0f32, 1.0f32, 0u16)
+                marrow.Core.log(.Info, "[dynamictrees] bound Creaking to heart at ${p.x} ${p.y} ${p.z}")
+            } else {
+                h.pending_bind -= 1u8
+                if h.pending_bind == 0u8 {
+                    let _: bool = marrow.WorldWrite.entity_despawn(eid)
+                    h.creaking_bits = 0u64
+                    h.spawn_cooldown = 100u32
+                }
+            }
+            store.hearts[i] = h
+        }
+        i += 1u64
+    }
+}
+
+/// Spreads 1 `resin_pale_oak_branch` within BFS depth 2 of a hurt Creaking's heart (at most once per tick,
+/// matching upstream `CreakingHeartBranchBlockEntity.spreadResin`).
+pub fn spread_creaking_resin(
+    mut c: StateCache,
+    mut store: DtStore,
+    cfg: DtConfig,
+    dim: i32,
+    heart: Pos3,
+    tick: u64,
+    mut rng: Rng,
+) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    let hk: PosKey = pos_key(dim, heart.x, heart.y, heart.z)
+    let _ = store_add_heart(mut store, hk)
+    let hi: u64 = 0u64
+    while hi < store.hearts.len() {
+        if store.hearts[hi].pos == hk {
+            if store.hearts[hi].last_spread_tick == tick {
+                return false
+            }
+            break
+        }
+        hi += 1u64
+    }
+    let visited: Set<Pos3> = Set.new<Pos3>()
+    let q_pos: Vec<Pos3> = Vec.with_capacity<Pos3>(16u64)
+    let q_dep: Vec<u8> = Vec.with_capacity<u8>(16u64)
+    let _ = visited.insert(heart)
+    q_pos.push(heart)
+    q_dep.push(0u8)
+    let head: u64 = 0u64
+    while head < q_pos.len() && q_pos.len() <= 64u64 {
+        let cur: Pos3 = q_pos[head]
+        let dep: u8 = q_dep[head]
+        head += 1u64
+        if dep > 0u8 {
+            let ct: StateTag = wt_get_tag(mut c, dim, cur)
+            if ct.kind == SK_BRANCH && ct.idx == FAM_PALE_OAK && ct.aux == 0u8 {
+                let _ = set_branch_at(mut c, cfg, dim, cur, FAM_PALE_OAK, 2u8, ct.val, 0u8, true, false)
+                marrow.WorldWrite.play_sound(mc_hash("block.resin.place"), 0u64, dim, block_center(cur), 1.0f32, 1.0f32, 0u16)
+                if hi < store.hearts.len() {
+                    let e: CreakingHeartEntry = store.hearts[hi]
+                    store.hearts[hi] = CreakingHeartEntry { last_spread_tick: tick, ..e }
+                }
+                return true
+            }
+        }
+        if dep < 2u8 {
+            let start_d: u8 = rng_next_u32(mut rng, 6u32).to_u8()
+            let k: u8 = 0u8
+            while k < 6u8 {
+                let d: u8 = (start_d + k) % 6u8
+                let np: Pos3 = pos_step(cur, d)
+                if !visited.contains(np) && wt_get_tag(mut c, dim, np).kind == SK_BRANCH {
+                    let _ = visited.insert(np)
+                    q_pos.push(np)
+                    q_dep.push(dep + 1u8)
+                }
+                k += 1u8
+            }
+        }
+    }
+    false
+}
+
 @budget(max_heap_allocs: 0)
 priv fn vec_has_u64(xs: [u64], v: u64) -> bool {
     let i: u64 = 0u64

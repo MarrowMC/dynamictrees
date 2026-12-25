@@ -1,0 +1,78 @@
+{
+  "entries": [
+    {
+      "id": "cancel_overworld_trees",
+      "biomes": [
+        "#minecraft:is_overworld"
+      ],
+      "steps": [
+        "vegetal_decoration"
+      ],
+      "feature_types": [
+        "minecraft:tree",
+        "minecraft:fallen_tree"
+      ],
+      "namespaces": [
+        "minecraft"
+      ],
+      "placed_features": [],
+      "exclude_tag": "dynamictrees:feature_canceller_exclusions",
+      "dimensions_blacklist": [
+        "minecraft:the_end"
+      ],
+      "dimensions_blacklist_config_key": "dynamictrees.dimensionsBlacklist",
+      "config_key": "dynamictrees.worldGen",
+      "config_default": true,
+      "invert": false
+    },
+    {
+      "id": "cancel_lush_caves_rooted_trees",
+      "biomes": [
+        "minecraft:lush_caves"
+      ],
+      "steps": [
+        "vegetal_decoration"
+      ],
+      "feature_types": [
+        "minecraft:root_system"
+      ],
+      "namespaces": [
+        "minecraft"
+      ],
+      "placed_features": [],
+      "exclude_tag": "dynamictrees:feature_canceller_exclusions",
+      "dimensions_blacklist": [
+        "minecraft:the_end"
+      ],
+      "dimensions_blacklist_config_key": "dynamictrees.dimensionsBlacklist",
+      "config_key": "dynamictrees.worldGen",
+      "config_default": true,
+      "invert": false
+    },
+    {
+      "id": "cancel_nether_huge_fungi",
+      "biomes": [
+        "minecraft:crimson_forest",
+        "minecraft:warped_forest"
+      ],
+      "steps": [
+        "vegetal_decoration"
+      ],
+      "feature_types": [
+        "minecraft:huge_fungus"
+      ],
+      "namespaces": [
+        "minecraft"
+      ],
+      "placed_features": [],
+      "exclude_tag": "dynamictrees:feature_canceller_exclusions",
+      "dimensions_blacklist": [
+        "minecraft:the_end"
+      ],
+      "dimensions_blacklist_config_key": "dynamictrees.dimensionsBlacklist",
+      "config_key": "dynamictrees.worldGen",
+      "config_default": true,
+      "invert": false
+    }
+  ]
+}

@@ -27,6 +27,23 @@ pub struct UseStamp {
     pub tick: u64
 }
 
+/// Per-player active `WorldWrite.player_set_break_speed_mult` target and last nearby-shape scan origin.
+@derive(Copy, Eq)
+pub struct PlayerTrack {
+    /// Player entity ID.
+    pub player_id: u32
+    /// True when a non-1.0 break-speed override is currently active at `target`.
+    pub has_target: bool
+    /// Currently targeted block coordinate.
+    pub target: PosKey
+    /// Last installed break-speed multiplier.
+    pub mult: f32
+    /// True once `last_scan` has been populated.
+    pub has_scan: bool
+    /// Last integer block coordinate where nearby dynamic shapes were synced.
+    pub last_scan: PosKey
+}
+
 /// Complete live runtime state of `dynamictrees` (always heap-boxed).
 pub struct LiveState {
     /// Active validated configuration.
@@ -61,6 +78,18 @@ pub struct LiveState {
     pub creative_tab_synced: bool
     /// Client tick counter.
     pub client_ticks: u64
+    /// True when branch-climbing flag overrides and leaf collision policy need (re-)applying.
+    pub policies_dirty: bool
+    /// True when online players should receive an initial `root_species` layer-1 tint sync.
+    pub root_tint_resync: bool
+    /// Players that already received the initial `root_species` tint snapshot for this world session.
+    pub synced_players: Vec<u32>
+    /// Per-player break-speed target and nearby dynamic-shape scan tracking.
+    pub player_tracks: Vec<PlayerTrack>
+    /// Client-side queued `rooty_*` layer-1 tint updates awaiting `Gpu.set_block_tint_layer_batch`.
+    pub client_pending_tints: Vec<TintDelta>
+    /// True once the first non-zero `Gpu.set_block_tint_layer_batch` call has been logged.
+    pub client_tint_logged: bool
     /// Session-only `ConfigScreen` UI state (never persisted).
     pub ui: DtUiState
 }
@@ -89,6 +118,12 @@ priv fn live_state_new(seed: u64) -> LiveState {
         render_buf: Vec.new<marrow.WorldItemInstance>(),
         creative_tab_synced: false,
         client_ticks: 0u64,
+        policies_dirty: true,
+        root_tint_resync: true,
+        synced_players: Vec.new<u32>(),
+        player_tracks: Vec.new<PlayerTrack>(),
+        client_pending_tints: Vec.new<TintDelta>(),
+        client_tint_logged: false,
         ui: dt_ui_state_new(),
     }
 }
@@ -180,7 +215,7 @@ priv fn consume_one_held(pid: u32, slot: u16, expected_hash: u64, is_creative: b
         return true
     }
     let cur: marrow.StackHandle = marrow.WorldRead.player_slot_get(pid, slot)
-    if stack_hash(cur) != expected_hash || cur.amount < 1i64 {
+    if stack_hash(cur) != expected_hash || cur.amount < 1i64 || cur.aux_val.to_u32() == marrow.META_ID_INVALID {
         return false
     }
     let next: marrow.StackHandle = if cur.amount == 1i64 {
@@ -225,6 +260,373 @@ priv fn send_fall_spawn(st: LiveState, fid: u64, vis: [FallBlock]) needs { marro
             return
         }
         fi += 1u64
+    }
+}
+
+priv fn apply_runtime_policies(cfg: DtConfig) needs { marrow.WorldWrite } {
+    // 1. Player-only dry branch climbing toggle across all 24 branch blocks.
+    let fi: u8 = 0u8
+    while fi < FAMILY_COUNT {
+        let fnm: str = family_name(fi)
+        let _: bool = marrow.WorldWrite.set_block_flag_override(
+            dt_hash("${fnm}_branch"), marrow.BLOCK_FLAG_OVERRIDE_CLIMBABLE_PLAYER_DRY, cfg.enable_branch_climbing,
+        )
+        let _: bool = marrow.WorldWrite.set_block_flag_override(
+            dt_hash("stripped_${fnm}_branch"), marrow.BLOCK_FLAG_OVERRIDE_CLIMBABLE_PLAYER_DRY, cfg.enable_branch_climbing,
+        )
+        fi += 1u8
+    }
+    let _: bool = marrow.WorldWrite.set_block_flag_override(
+        dt_hash("resin_pale_oak_branch"), marrow.BLOCK_FLAG_OVERRIDE_CLIMBABLE_PLAYER_DRY, cfg.enable_branch_climbing,
+    )
+    let _: bool = marrow.WorldWrite.set_block_flag_override(
+        dt_hash("pale_oak_creaking_heart_branch"), marrow.BLOCK_FLAG_OVERRIDE_CLIMBABLE_PLAYER_DRY, cfg.enable_branch_climbing,
+    )
+
+    // 2. Selective per-entity collision policy for non-wart DynamicLeavesBlock.
+    if cfg.is_leaves_passable {
+        let rules: [marrow.CollisionRule; 1] = [
+            marrow.CollisionRule { match_kind: marrow.COLL_MATCH_ALL, solid: 0u8, pad: 0u16, reserved: 0u32, key_hi: 0u64, key_lo: 0u64 },
+        ]
+        let _: bool = marrow.WorldWrite.set_collision_policy(LEAF_COLL_POLICY_ID, 0u32, rules)
+    } else {
+        let rules: [marrow.CollisionRule; 2] = [
+            marrow.CollisionRule { match_kind: marrow.COLL_MATCH_PROJECTILE, solid: 0u8, pad: 0u16, reserved: 0u32, key_hi: 0u64, key_lo: 0u64 },
+            marrow.CollisionRule { match_kind: marrow.COLL_MATCH_ITEM_ENTITY, solid: 0u8, pad: 0u16, reserved: 0u32, key_hi: 0u64, key_lo: 0u64 },
+        ]
+        let _: bool = marrow.WorldWrite.set_collision_policy(LEAF_COLL_POLICY_ID, marrow.COLL_POLICY_DEFAULT_SOLID, rules)
+    }
+}
+
+priv fn flush_leaf_coll_vec(mut src: Vec<PosKey>, policy_id: u32) needs { marrow.WorldWrite } {
+    if src.is_empty() {
+        return
+    }
+    let old: Vec<PosKey> = std.mem.replace<Vec<PosKey>>(mut src, Vec.new<PosKey>())
+    let limit: u64 = if old.len() > 2048u64 { 2048u64 } else { old.len() }
+    let used: Vec<bool> = Vec.with_capacity<bool>(limit)
+    let i: u64 = 0u64
+    while i < limit {
+        used.push(false)
+        i += 1u64
+    }
+    let coords: Vec<i32> = Vec.new<i32>()
+    i = 0u64
+    while i < limit {
+        if !used[i] {
+            let dim: i32 = old[i].dim
+            coords.clear()
+            let j: u64 = i
+            while j < limit && coords.len() < 3072u64 {
+                if !used[j] && old[j].dim == dim {
+                    used[j] = true
+                    coords.push(old[j].x)
+                    coords.push(old[j].y)
+                    coords.push(old[j].z)
+                }
+                j += 1u64
+            }
+            if !coords.is_empty() {
+                let _: u32 = marrow.WorldWrite.set_block_collision_policy(dim, policy_id, coords.view_of())
+            }
+        }
+        i += 1u64
+    }
+    if old.len() > limit {
+        let rem: Vec<PosKey> = Vec.with_capacity<PosKey>(old.len() - limit)
+        let k: u64 = limit
+        while k < old.len() {
+            rem.push(old[k])
+            k += 1u64
+        }
+        src = move rem
+    }
+}
+
+priv fn send_tint_deltas(ch: u64, target_pid: u32, deltas: [TintDelta]) needs { marrow.WorldRead, marrow.Net } {
+    if deltas.is_empty() {
+        return
+    }
+    let n: u64 = deltas.len()
+    let used: Vec<bool> = Vec.with_capacity<bool>(n)
+    let i: u64 = 0u64
+    while i < n {
+        used.push(false)
+        i += 1u64
+    }
+    let coords: Vec<i32> = Vec.new<i32>()
+    i = 0u64
+    while i < n {
+        if !used[i] {
+            let dim: i32 = deltas[i].pos.dim
+            let rgba: u32 = deltas[i].rgba
+            coords.clear()
+            let j: u64 = i
+            while j < n && coords.len() < 384u64 {
+                if !used[j] && deltas[j].pos.dim == dim && deltas[j].rgba == rgba {
+                    used[j] = true
+                    coords.push(deltas[j].pos.x)
+                    coords.push(deltas[j].pos.y)
+                    coords.push(deltas[j].pos.z)
+                }
+                j += 1u64
+            }
+            if !coords.is_empty() {
+                let pkt: Vec<u8> = encode_s2c_root_tint(dim, 1u8, rgba, coords.view_of())
+                if target_pid != 0u32 {
+                    let _: bool = marrow.Net.send_player(target_pid, ch, pkt.view_of())
+                } else {
+                    broadcast_s2c_dim(ch, dim, pkt.view_of())
+                }
+            }
+        }
+        i += 1u64
+    }
+}
+
+priv fn has_u32(xs: [u32], v: u32) -> bool {
+    let i: u64 = 0u64
+    while i < xs.len() {
+        if xs[i] == v { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn flush_server_root_tints(mut st: LiveState) needs { marrow.WorldRead, marrow.Net } {
+    if !st.root_tint_resync && st.cache.pending_tints.is_empty() {
+        return
+    }
+    let pids: [u32; 64] = [0u32; 64]
+    let pn: u32 = marrow.WorldRead.player_list(mut pids)
+    if pn == 0u32 {
+        if !st.cache.pending_tints.is_empty() {
+            st.cache.pending_tints.clear()
+            st.root_tint_resync = true
+        }
+        return
+    }
+    if st.root_tint_resync {
+        let keys: [PosKey] = st.store.root_species.keys_view()
+        let pi: u64 = 0u64
+        while pi < pn.to_u64() && pi < 64u64 {
+            let pid: u32 = pids[pi]
+            pi += 1u64
+            if pid == 0u32 || has_u32(st.synced_players.view_of(), pid) {
+                continue
+            }
+            let pdim: i32 = marrow.WorldRead.player_dim(pid)
+            let (px, pz): (i32, i32) = match marrow.WorldRead.player_pose(pid) {
+                .Some((pp, _, _)) => (std.f64.floor(pp.x).to_i32(), std.f64.floor(pp.z).to_i32()),
+                .None => (0i32, 0i32),
+            }
+            let snap: Vec<TintDelta> = Vec.new<TintDelta>()
+            let ki: u64 = 0u64
+            while ki < keys.len() && snap.len() < 4096u64 {
+                let k: PosKey = keys[ki]
+                ki += 1u64
+                if k.dim != pdim { continue }
+                let dx: i32 = k.x - px
+                let dz: i32 = k.z - pz
+                if keys.len() <= 512u64 || (dx >= -256i32 && dx <= 256i32 && dz >= -256i32 && dz <= 256i32) {
+                    let sp: u8 = st.store.root_species.lookup(k) ?? SP_OAK
+                    let rt: StateTag = wt_get_tag(mut st.cache, k.dim, pos3(k.x, k.y, k.z))
+                    if rt.kind == SK_ROOTY && rt.idx == SOIL_IDX_AERIAL_ROOTS {
+                        continue
+                    }
+                    let is_w: bool = rt.kind == SK_ROOTY && rt.idx == SOIL_IDX_WATER
+                    snap.push(TintDelta { pos: k, rgba: rooty_tint_rgba(sp, is_w) })
+                }
+            }
+            send_tint_deltas(st.ch_s2c, pid, snap.view_of())
+            st.synced_players.push(pid)
+        }
+        st.root_tint_resync = false
+    }
+    if !st.cache.pending_tints.is_empty() {
+        let old: Vec<TintDelta> = std.mem.replace<Vec<TintDelta>>(mut st.cache.pending_tints, Vec.new<TintDelta>())
+        let limit: u64 = if old.len() > 1024u64 { 1024u64 } else { old.len() }
+        send_tint_deltas(st.ch_s2c, 0u32, old.view_of()[0u64..limit])
+        if old.len() > limit {
+            let rem: Vec<TintDelta> = Vec.with_capacity<TintDelta>(old.len() - limit)
+            let k: u64 = limit
+            while k < old.len() {
+                rem.push(old[k])
+                k += 1u64
+            }
+            st.cache.pending_tints = move rem
+        }
+    }
+}
+
+priv fn flush_client_root_tints(mut st: LiveState) needs { marrow.Core, marrow.Gpu } {
+    if st.client_pending_tints.is_empty() {
+        return
+    }
+    let old: Vec<TintDelta> = std.mem.replace<Vec<TintDelta>>(mut st.client_pending_tints, Vec.new<TintDelta>())
+    let limit: u64 = if old.len() > 2048u64 { 2048u64 } else { old.len() }
+    let used: Vec<bool> = Vec.with_capacity<bool>(limit)
+    let i: u64 = 0u64
+    while i < limit {
+        used.push(false)
+        i += 1u64
+    }
+    let coords: Vec<i32> = Vec.new<i32>()
+    let total_applied: u32 = 0u32
+    i = 0u64
+    while i < limit {
+        if !used[i] {
+            let dim: i32 = old[i].pos.dim
+            let rgba: u32 = old[i].rgba
+            coords.clear()
+            let j: u64 = i
+            while j < limit && coords.len() < 3072u64 {
+                if !used[j] && old[j].pos.dim == dim && old[j].rgba == rgba {
+                    used[j] = true
+                    coords.push(old[j].pos.x)
+                    coords.push(old[j].pos.y)
+                    coords.push(old[j].pos.z)
+                }
+                j += 1u64
+            }
+            if !coords.is_empty() {
+                let got: u32 = marrow.Gpu.set_block_tint_layer_batch(dim, 1u8, rgba, coords.view_of())
+                total_applied += got
+            }
+        }
+        i += 1u64
+    }
+    if total_applied > 0u32 && !st.client_tint_logged {
+        st.client_tint_logged = true
+        marrow.Core.log(.Info, "[dynamictrees] applied ${total_applied} rooty layer-1 block tints via set_block_tint_layer_batch")
+    }
+    if old.len() > limit {
+        let rem: Vec<TintDelta> = Vec.with_capacity<TintDelta>(old.len() - limit)
+        let k: u64 = limit
+        while k < old.len() {
+            rem.push(old[k])
+            k += 1u64
+        }
+        st.client_pending_tints = move rem
+    }
+}
+
+priv fn sync_player_targets_and_shapes(mut st: LiveState, do_nearby_scan: bool) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let pids: [u32; 64] = [0u32; 64]
+    let pn: u32 = marrow.WorldRead.player_list(mut pids)
+    let pi: u64 = 0u64
+    while pi < pn.to_u64() && pi < 64u64 {
+        let pid: u32 = pids[pi]
+        pi += 1u64
+        if pid == 0u32 { continue }
+        let .Some((pos, yaw, pitch)) = marrow.WorldRead.player_pose(pid) else { continue }
+        let dim: i32 = marrow.WorldRead.player_dim(pid)
+        let ti: u64 = 0u64
+        while ti < st.player_tracks.len() && st.player_tracks[ti].player_id != pid {
+            ti += 1u64
+        }
+        if ti == st.player_tracks.len() {
+            if st.player_tracks.len() >= 128u64 { continue }
+            st.player_tracks.push(PlayerTrack {
+                player_id: pid,
+                has_target: false,
+                target: pos_key(dim, 0i32, 0i32, 0i32),
+                mult: 1.0f32,
+                has_scan: false,
+                last_scan: pos_key(dim, 0i32, 0i32, 0i32),
+            })
+        }
+        let tr: PlayerTrack = st.player_tracks[ti]
+        let peid: ai.EntityId = ai.EntityId { bits: pid.to_u64() }
+
+        // 1. Per-player, remote-synced dynamic break-speed multiplier on the aimed branch/shell/rooty block.
+        let eye_h: f64 = (marrow.WorldRead.player_eye_height(pid) ?? 1.62f32).to_f64()
+        let origin: marrow.Vec3d = marrow.Vec3d { x: pos.x, y: pos.y + eye_h, z: pos.z }
+        let yr: f64 = yaw.to_f64() * DEG_TO_RAD
+        let pr: f64 = pitch.to_f64() * DEG_TO_RAD
+        let cp: f64 = std.f64.cos(pr)
+        let dir: marrow.Vec3d = marrow.Vec3d { x: -std.f64.sin(yr) * cp, y: -std.f64.sin(pr), z: std.f64.cos(yr) * cp }
+        let want_has: bool = false
+        let want_key: PosKey = tr.target
+        let want_mult: f32 = 1.0f32
+        if marrow.WorldRead.raycast(dim, origin, dir, 6.0f32) is .Some(hit) {
+            let hp: Pos3 = pos3(hit.x, hit.y, hit.z)
+            let ht: StateTag = wt_get_tag(mut st.cache, dim, hp)
+            if ht.kind == SK_BRANCH && ht.aux != 3u8 {
+                let h: f32 = branch_hardness(2.0f32, ht.val, st.cfg.tree_hardness_multiplier, st.cfg.max_tree_hardness)
+                want_has = true
+                want_key = pos_key(dim, hp.x, hp.y, hp.z)
+                want_mult = clamp_f32(2.0f32 / h, 0.05f32, 16.0f32)
+            } else if ht.kind == SK_TRUNK_SHELL {
+                let ct: StateTag = wt_get_tag(mut st.cache, dim, shell_core_pos(hp, ht))
+                if ct.kind == SK_BRANCH && ct.aux != 3u8 {
+                    let h: f32 = branch_hardness(2.0f32, ct.val, st.cfg.tree_hardness_multiplier, st.cfg.max_tree_hardness)
+                    want_has = true
+                    want_key = pos_key(dim, hp.x, hp.y, hp.z)
+                    want_mult = clamp_f32(2.0f32 / h, 0.05f32, 16.0f32)
+                }
+            } else if ht.kind == SK_ROOTY && st.cfg.rooty_block_hardness_multiplier > 0.01f64 {
+                let rm: f32 = clamp_f32(4.0f32 / st.cfg.rooty_block_hardness_multiplier.to_f32(), 0.05f32, 16.0f32)
+                if rm < 0.99f32 || rm > 1.01f32 {
+                    want_has = true
+                    want_key = pos_key(dim, hp.x, hp.y, hp.z)
+                    want_mult = rm
+                }
+            }
+            if (ht.kind == SK_BRANCH && ht.val < 8u8) || ht.kind == SK_TRUNK_SHELL || ht.kind == SK_SURFACE_ROOT || ht.kind == SK_AERIAL_ROOT {
+                if !tr.has_target || tr.target != pos_key(dim, hp.x, hp.y, hp.z) {
+                    sync_block_shape_at(mut st.cache, dim, hp)
+                }
+            }
+        }
+        if tr.has_target && (!want_has || want_key != tr.target) {
+            let _: bool = marrow.WorldWrite.player_set_break_speed_mult(peid, tr.target.dim, tr.target.x, tr.target.y, tr.target.z, 1.0f32)
+            tr.has_target = false
+            tr.mult = 1.0f32
+        }
+        if want_has && (!tr.has_target || tr.target != want_key || tr.mult != want_mult) {
+            let _: bool = marrow.WorldWrite.player_set_break_speed_mult(peid, want_key.dim, want_key.x, want_key.y, want_key.z, want_mult)
+            tr.has_target = true
+            tr.target = want_key
+            tr.mult = want_mult
+        }
+
+        // 2. Refresh exact dynamic shapes & leaf collision around the player when they move to a new block
+        //    (covers worldgen trees and post-reload chunks without exhausting the 65,536-entry cap).
+        if do_nearby_scan {
+            let cur_k: PosKey = pos_key(dim, std.f64.floor(pos.x).to_i32(), std.f64.floor(pos.y).to_i32(), std.f64.floor(pos.z).to_i32())
+            if !tr.has_scan || tr.last_scan != cur_k {
+                tr.has_scan = true
+                tr.last_scan = cur_k
+                let full_leaf: [content.QuarterBox; 1] = [content.QuarterBox.from_pixels(0i16, 0i16, 0i16, 16i16, 16i16, 16i16)]
+                let dy: i32 = -1i32
+                while dy <= 3i32 {
+                    let dz: i32 = -2i32
+                    while dz <= 2i32 {
+                        let dx: i32 = -2i32
+                        while dx <= 2i32 {
+                            let sp: Pos3 = pos3(cur_k.x + dx, cur_k.y + dy, cur_k.z + dz)
+                            let sid: u32 = wt_get_id(st.cache, dim, sp)
+                            if sid != 0u32 {
+                                let bt: StateTag = tag_of_state(mut st.cache, sid)
+                                if (bt.kind == SK_BRANCH && bt.val < 8u8) || bt.kind == SK_SURFACE_ROOT || bt.kind == SK_TRUNK_SHELL || bt.kind == SK_AERIAL_ROOT {
+                                    sync_block_shape_at(mut st.cache, dim, sp)
+                                } else if bt.kind == SK_LEAVES && !leaves_spec(bt.idx).is_wart {
+                                    queue_leaf_coll(mut st.cache, pos_key(dim, sp.x, sp.y, sp.z), true)
+                                    if st.cfg.vanilla_leaves_collision {
+                                        let _: bool = marrow.WorldWrite.set_block_shape(dim, sp.x, sp.y, sp.z, marrow.BLOCK_SHAPE_CH_COLLISION, full_leaf, 0u64)
+                                    }
+                                }
+                            }
+                            dx += 1i32
+                        }
+                        dz += 1i32
+                    }
+                    dy += 1i32
+                }
+            }
+        }
+        st.player_tracks[ti] = tr
     }
 }
 
@@ -304,6 +706,9 @@ priv fn handle_staff_use_on(
     is_creative: bool,
     sneaking: bool,
 ) -> bool needs { marrow.WorldRead, marrow.WorldWrite, marrow.Net } {
+    if meta_id == marrow.META_ID_INVALID {
+        return false
+    }
     let sd: StaffData = read_staff_data(meta_id)
     let p: Pos3 = pos_in
     let t0: StateTag = wt_get_tag(mut st.cache, dim, p)
@@ -333,8 +738,17 @@ priv fn handle_staff_use_on(
                 }
                 let patch: Vec<u8> = encode_staff_mcp1(sd)
                 let nmid: u32 = marrow.WorldWrite.component_merge(0u32, patch.view_of())
-                if nmid != marrow.META_ID_INVALID && pid != 0u32 {
-                    let _: bool = marrow.WorldWrite.set_player_slot(pid, slot, make_stack(dt_hash("staff"), 1i64, nmid))
+                if nmid == marrow.META_ID_INVALID {
+                    return false
+                }
+                if pid != 0u32 {
+                    let cur: marrow.StackHandle = marrow.WorldRead.player_slot_get(pid, slot)
+                    if stack_hash(cur) != dt_hash("staff") || cur.amount != 1i64 {
+                        return false
+                    }
+                    if !marrow.WorldWrite.set_player_slot(pid, slot, make_stack(dt_hash("staff"), 1i64, nmid)) {
+                        return false
+                    }
                     let _: bool = marrow.WorldWrite.send_player_message(pid, marrow.MSG_KIND_ACTIONBAR, "Copied ${species_name(sd.species)}: ${sd.code}")
                 }
                 return true
@@ -346,25 +760,37 @@ priv fn handle_staff_use_on(
     let gt: StateTag = wt_get_tag(mut st.cache, dim, p)
     let smask: u16 = state_tag_soil_mask(gt)
     if gt.kind != SK_ROOTY && species_accepts_soil(sd.species, smask, false) {
+        let prev_slot: marrow.StackHandle = marrow.stack_handle_empty()
+        let next_slot: marrow.StackHandle = marrow.stack_handle_empty()
+        let need_consume: bool = !is_creative && pid != 0u32
+        if need_consume {
+            prev_slot = marrow.WorldRead.player_slot_get(pid, slot)
+            if stack_hash(prev_slot) != dt_hash("staff") || prev_slot.amount != 1i64 || prev_slot.aux_val.to_u32() == marrow.META_ID_INVALID {
+                return false
+            }
+            if sd.max_uses > 0u32 && sd.uses > 1u32 {
+                sd.uses = sd.uses - 1u32
+                let patch: Vec<u8> = encode_staff_mcp1(sd)
+                let nmid: u32 = marrow.WorldWrite.component_merge(0u32, patch.view_of())
+                if nmid == marrow.META_ID_INVALID {
+                    return false
+                }
+                next_slot = make_stack(dt_hash("staff"), 1i64, nmid)
+            }
+            if !marrow.WorldWrite.set_player_slot(pid, slot, next_slot) {
+                return false
+            }
+        }
         let ok: bool = generate_from_jocode(mut st.cache, mut st.store, st.cfg, dim, p, sd.species, sd.code, facing, 0u8, true, false, mut st.rng)
         if ok {
             if !sd.roots_code.is_empty() && sd.species == SP_MANGROVE {
                 let _ = generate_roots_from_jocode(mut st.cache, dim, p, sd.roots_code, facing, mut st.rng)
             }
             st.dirty = true
-            if !is_creative && pid != 0u32 {
-                if sd.max_uses > 0u32 && sd.uses > 1u32 {
-                    sd.uses = sd.uses - 1u32
-                    let patch: Vec<u8> = encode_staff_mcp1(sd)
-                    let nmid: u32 = marrow.WorldWrite.component_merge(0u32, patch.view_of())
-                    if nmid != marrow.META_ID_INVALID {
-                        let _: bool = marrow.WorldWrite.set_player_slot(pid, slot, make_stack(dt_hash("staff"), 1i64, nmid))
-                    }
-                } else {
-                    let _: bool = marrow.WorldWrite.set_player_slot(pid, slot, marrow.stack_handle_empty())
-                }
-            }
             return true
+        }
+        if need_consume {
+            let _: bool = marrow.WorldWrite.set_player_slot(pid, slot, prev_slot)
         }
     }
     false
@@ -421,6 +847,7 @@ pub fn on_config_reload() needs { marrow.Core, marrow.Save } {
     defer marrow.state_release<StateAnchor>(move lease)
     let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
     sl[0u64].cfg = load_dt_config()
+    sl[0u64].policies_dirty = true
 }
 
 /// Loads `DTS1` world state and always clears transient UI state (no ghost screens).
@@ -437,6 +864,12 @@ pub fn on_world_load() needs { marrow.Core, marrow.Save, marrow.Data } {
     state_cache_refresh_biomes(mut sl[0u64].cache)
     sl[0u64].cfg = load_dt_config()
     sl[0u64].creative_tab_synced = false
+    sl[0u64].policies_dirty = true
+    sl[0u64].root_tint_resync = true
+    sl[0u64].synced_players.clear()
+    sl[0u64].player_tracks.clear()
+    sl[0u64].client_pending_tints.clear()
+    sl[0u64].client_tint_logged = false
     marrow.Save.cfg_set(CFG_TRANSIENT_SCREEN, "0")
 
     let probe: [u8; 0] = []
@@ -478,7 +911,9 @@ pub fn on_world_save() needs { marrow.Core, marrow.Save } {
     let .Some(lease) = claim_state() else { return }
     defer marrow.state_release<StateAnchor>(move lease)
     let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
-    if sl[0u64].dirty || !sl[0u64].store.root_species.is_empty() || !sl[0u64].store.falling.is_empty() {
+    if sl[0u64].dirty || !sl[0u64].store.root_species.is_empty() || !sl[0u64].store.falling.is_empty()
+        || !sl[0u64].store.hearts.is_empty() || !sl[0u64].store.queued_drops.is_empty()
+    {
         let _: bool = save_store_now(mut sl[0u64])
     }
 }
@@ -518,6 +953,34 @@ priv fn do_server_tick(mut st: LiveState) needs { marrow.Core, marrow.WorldRead,
             st.dirty = true
         }
     }
+
+    if st.policies_dirty {
+        apply_runtime_policies(st.cfg)
+        st.policies_dirty = false
+    }
+
+    if !st.store.queued_drops.is_empty() {
+        if retry_queued_drops(mut st.store) {
+            st.dirty = true
+        }
+    }
+
+    if !st.store.hearts.is_empty() {
+        flush_pending_creaking_binds(mut st.store)
+        if (tick % 20u64) == 0u64 {
+            if tick_creaking_hearts(mut st.cache, mut st.store, st.cfg, mut st.rng) {
+                st.dirty = true
+            }
+        }
+    }
+
+    if (tick % 2u64) == 0u64 {
+        sync_player_targets_and_shapes(mut st, (tick % 10u64) == 0u64)
+    }
+
+    flush_leaf_coll_vec(mut st.cache.pending_leaf_clear, 0u32)
+    flush_leaf_coll_vec(mut st.cache.pending_leaf_coll, LEAF_COLL_POLICY_ID)
+    flush_server_root_tints(mut st)
 
     if (tick % 10u64) == 0u64 {
         tick_seed_auto_plant(mut st.cache, st.cfg, mut st.seen_seeds, tick, mut st.rng)
@@ -633,51 +1096,117 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Save, marrow.Net } {
     }
 }
 
-/// Renders active 3D animated `FallingTreeEntity` snapshots via `Gpu.world_item_draw`
-/// (`WORLD_ITEM_FLAG_BLOCK_STATE | WORLD_ITEM_FLAG_AUTO_LIGHT`).
+priv fn push_fall_inst(
+    mut buf: Vec<marrow.WorldItemInstance>,
+    state_id: u32,
+    px0: f64, py0: f64, pz0: f64,
+    td: u8, ang: f32, q: [f32; 4],
+    lx: f64, ly: f64, lz: f64,
+    sx: f32, sy: f32, sz: f32,
+    min_bl: u8, min_sl: u8, fl: u16,
+) {
+    let (rx, ry, rz): (f64, f64, f64) = fall_rotate_vec(td, ang, lx, ly, lz)
+    buf.push(marrow.WorldItemInstance {
+        item_hash: 0u64,
+        meta_id: state_id,
+        display_ctx: marrow.ITEM_DISPLAY_NONE,
+        space: marrow.WORLD_ITEM_SPACE_WORLD,
+        block_light: min_bl,
+        sky_light: min_sl,
+        pos: [px0 + rx, py0 + ry, pz0 + rz],
+        quat: q,
+        scale: [sx, sy, sz],
+        flags: fl,
+        pad: 0u16,
+    })
+}
+
+/// Flushes queued `rooty_*` layer-1 tints via `Gpu.set_block_tint_layer_batch` and renders active 3D
+/// animated `FallingTreeEntity` snapshots via `Gpu.world_item_draw` (with `WORLD_ITEM_FLAG_MIN_LIGHT`).
 pub fn on_world_render_instanced() needs { marrow.Core, marrow.Gpu, marrow.WorldRead } {
     let .Some(lease) = claim_state() else { return }
     defer marrow.state_release<StateAnchor>(move lease)
     let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
-    if sl[0u64].client_falling.is_empty() {
+    do_world_render(mut sl[0u64])
+}
+
+priv fn do_world_render(mut st: LiveState) needs { marrow.Core, marrow.Gpu, marrow.WorldRead } {
+    if !st.client_pending_tints.is_empty() && marrow.WorldRead.player_vitals(marrow.LOCAL_PLAYER_ID).is_some() {
+        flush_client_root_tints(mut st)
+    }
+    if st.client_falling.is_empty() {
         return
     }
     let cam_dim: i32 = marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID)
     let cap: u64 = marrow.WORLD_ITEM_MAX_PER_FRAME.to_u64()
-    let buf: Vec<marrow.WorldItemInstance> = std.mem.replace<Vec<marrow.WorldItemInstance>>(mut sl[0u64].render_buf, Vec.new<marrow.WorldItemInstance>())
+    let buf: Vec<marrow.WorldItemInstance> = std.mem.replace<Vec<marrow.WorldItemInstance>>(mut st.render_buf, Vec.new<marrow.WorldItemInstance>())
     buf.clear()
-    let fl: u16 = marrow.WORLD_ITEM_FLAG_BLOCK_STATE | marrow.WORLD_ITEM_FLAG_AUTO_LIGHT
+    let fl: u16 = marrow.WORLD_ITEM_FLAG_BLOCK_STATE | marrow.WORLD_ITEM_FLAG_AUTO_LIGHT | marrow.WORLD_ITEM_FLAG_MIN_LIGHT
 
     let fi: u64 = 0u64
-    while fi < sl[0u64].client_falling.len() && buf.len() < cap {
-        let f_dim: i32 = sl[0u64].client_falling[fi].dim
+    while fi < st.client_falling.len() && buf.len() < cap {
+        let f_dim: i32 = st.client_falling[fi].dim
         if f_dim == cam_dim {
-            let base: Pos3 = sl[0u64].client_falling[fi].base
-            let py0: f64 = sl[0u64].client_falling[fi].cur_y
+            let base: Pos3 = st.client_falling[fi].base
+            let py0: f64 = st.client_falling[fi].cur_y
             let px0: f64 = base.x.to_f64() + 0.5f64
             let pz0: f64 = base.z.to_f64() + 0.5f64
-            let td: u8 = sl[0u64].client_falling[fi].tool_dir
-            let ang: f32 = sl[0u64].client_falling[fi].angle_deg
+            let td: u8 = st.client_falling[fi].tool_dir
+            let ang: f32 = st.client_falling[fi].angle_deg
             let q: [f32; 4] = fall_quat(td, ang)
-            let blen: u64 = sl[0u64].client_falling[fi].blocks.len()
+            let (piv_bl, piv_sl): (u8, u8) = marrow.WorldRead.light_at(f_dim, base.x, base.y + 1i32, base.z)
+            let min_bl: u8 = if f_dim == -1i32 {
+                if piv_bl > 8u8 { piv_bl } else { 8u8 }
+            } else if piv_bl > 4u8 {
+                piv_bl
+            } else {
+                4u8
+            }
+            let min_sl: u8 = if f_dim == 0i32 {
+                if piv_sl > 12u8 { piv_sl } else { 12u8 }
+            } else {
+                piv_sl
+            }
+            let blen: u64 = st.client_falling[fi].blocks.len()
             let bi: u64 = 0u64
             while bi < blen && buf.len() < cap {
-                let fb: FallBlock = sl[0u64].client_falling[fi].blocks[bi]
+                let fb: FallBlock = st.client_falling[fi].blocks[bi]
                 if fb.state_id != 0u32 {
-                    let (rx, ry, rz): (f64, f64, f64) = fall_rotate_vec(td, ang, fb.dx.to_f64(), fb.dy.to_f64() + 0.5f64, fb.dz.to_f64())
-                    buf.push(marrow.WorldItemInstance {
-                        item_hash: 0u64,
-                        meta_id: fb.state_id,
-                        display_ctx: marrow.ITEM_DISPLAY_NONE,
-                        space: marrow.WORLD_ITEM_SPACE_WORLD,
-                        block_light: 0u8,
-                        sky_light: 15u8,
-                        pos: [px0 + rx, py0 + ry, pz0 + rz],
-                        quat: q,
-                        scale: [1.0f32, 1.0f32, 1.0f32],
-                        flags: fl,
-                        pad: 0u16,
-                    })
+                    let is_leaf: bool = (fb.is_leaf & 1u8) != 0u8
+                    let cm: u8 = (fb.is_leaf >> 1u8) & 0x3Fu8
+                    let dx: f64 = fb.dx.to_f64()
+                    let dy: f64 = fb.dy.to_f64()
+                    let dz: f64 = fb.dz.to_f64()
+                    let stretched: bool = false
+                    if !is_leaf && cm != 0u8 {
+                        let bt: StateTag = tag_of_state(mut st.cache, fb.state_id)
+                        if bt.kind == SK_BRANCH && bt.val >= 1u8 && bt.val <= 7u8 {
+                            let rf: f64 = bt.val.to_f64()
+                            let w: f64 = rf / 8.0f64
+                            let lo: f64 = (8.0f64 - rf) / 16.0f64
+                            let hi: f64 = (8.0f64 + rf) / 16.0f64
+                            let y0: f64 = if (cm & 1u8) != 0u8 { 0.0f64 } else { lo }
+                            let y1: f64 = if (cm & 2u8) != 0u8 { 1.0f64 } else { hi }
+                            let sy: f32 = ((y1 - y0) / w).to_f32()
+                            push_fall_inst(mut buf, fb.state_id, px0, py0, pz0, td, ang, q, dx, dy + (y0 + y1) * 0.5f64, dz, 1.0f32, sy, 1.0f32, min_bl, min_sl, fl)
+                            if (cm & 12u8) != 0u8 && buf.len() < cap {
+                                let z0: f64 = if (cm & 4u8) != 0u8 { 0.0f64 } else { lo }
+                                let z1: f64 = if (cm & 8u8) != 0u8 { 1.0f64 } else { hi }
+                                let sz: f32 = ((z1 - z0) / w).to_f32()
+                                push_fall_inst(mut buf, fb.state_id, px0, py0, pz0, td, ang, q, dx, dy + 0.5f64, dz + (z0 + z1) * 0.5f64 - 0.5f64, 0.998f32, 0.998f32, sz, min_bl, min_sl, fl)
+                            }
+                            if (cm & 48u8) != 0u8 && buf.len() < cap {
+                                let x0: f64 = if (cm & 16u8) != 0u8 { 0.0f64 } else { lo }
+                                let x1: f64 = if (cm & 32u8) != 0u8 { 1.0f64 } else { hi }
+                                let sx: f32 = ((x1 - x0) / w).to_f32()
+                                push_fall_inst(mut buf, fb.state_id, px0, py0, pz0, td, ang, q, dx + (x0 + x1) * 0.5f64 - 0.5f64, dy + 0.5f64, dz, sx, 0.996f32, 0.996f32, min_bl, min_sl, fl)
+                            }
+                            stretched = true
+                        }
+                    }
+                    if !stretched {
+                        push_fall_inst(mut buf, fb.state_id, px0, py0, pz0, td, ang, q, dx, dy + 0.5f64, dz, 1.0f32, 1.0f32, 1.0f32, min_bl, min_sl, fl)
+                    }
                 }
                 bi += 1u64
             }
@@ -687,7 +1216,7 @@ pub fn on_world_render_instanced() needs { marrow.Core, marrow.Gpu, marrow.World
     if !buf.is_empty() {
         let _: u32 = marrow.Gpu.world_item_draw(buf.view_of())
     }
-    sl[0u64].render_buf = move buf
+    st.render_buf = move buf
 }
 
 /// Dynamic item names and tooltips for `DendroPotion`, `Staff`, and `Seed`s.
@@ -766,9 +1295,16 @@ pub fn on_block_place() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite
     }
 
     let t: StateTag = wt_get_tag(mut sl[0u64].cache, ev.dim, p)
-    if t.kind == SK_BRANCH || t.kind == SK_AERIAL_ROOT {
+    if t.kind == SK_BRANCH || t.kind == SK_AERIAL_ROOT || t.kind == SK_SURFACE_ROOT || t.kind == SK_TRUNK_SHELL {
+        if t.kind == SK_BRANCH && t.aux == 3u8 {
+            if store_add_heart(mut sl[0u64].store, pos_key(ev.dim, p.x, p.y, p.z)) {
+                sl[0u64].dirty = true
+            }
+        }
         refresh_conn_at(mut sl[0u64].cache, ev.dim, p)
         refresh_neighbor_conns(mut sl[0u64].cache, ev.dim, p)
+    } else if t.kind == SK_LEAVES && !leaves_spec(t.idx).is_wart {
+        queue_leaf_coll(mut sl[0u64].cache, pos_key(ev.dim, p.x, p.y, p.z), true)
     }
 }
 
@@ -788,11 +1324,21 @@ priv fn do_block_break(mut st: LiveState, ev: marrow.EventContext) needs { marro
 
     // Passive/committed removal (from our own `set_block(..., 0)`, `/setblock`, or explosions).
     if (ev.flags & EV_FLAG_COMMITTED) != 0u32 {
+        let pk: PosKey = pos_key(ev.dim, p.x, p.y, p.z)
         let now: StateTag = tag_of_state(mut st.cache, marrow.WorldRead.get_block(ev.dim, p.x, p.y, p.z))
         if now.kind != SK_ROOTY {
-            if st.store.root_species.remove(pos_key(ev.dim, p.x, p.y, p.z)).is_some() {
+            if st.store.root_species.remove(pk).is_some() {
+                queue_root_tint(mut st.cache, pk, 0u32)
                 st.dirty = true
             }
+        }
+        if !(now.kind == SK_BRANCH && now.aux == 3u8) {
+            if unbind_and_remove_heart(mut st.store, pk) {
+                st.dirty = true
+            }
+        }
+        if now.kind != SK_LEAVES {
+            queue_leaf_coll(mut st.cache, pk, false)
         }
         return
     }
@@ -832,7 +1378,9 @@ priv fn do_block_break(mut st: LiveState, ev: marrow.EventContext) needs { marro
             let sp: u8 = sapling_species(t.idx)
             let sd: u8 = species_spec(sp).seed_idx
             if sd != IDX_NONE {
-                drop_items_split(ev.dim, block_center(p), dt_hash(seed_item_path(sd)), 1u32, 0u32)
+                if drop_items_split(ev.dim, block_center(p), dt_hash(seed_item_path(sd)), 1u32, 0u32) > 0u32 {
+                    marrow.Core.cancel_event()
+                }
             }
         }
         return
@@ -841,23 +1389,38 @@ priv fn do_block_break(mut st: LiveState, ev: marrow.EventContext) needs { marro
     if t.kind == SK_POTTED {
         marrow.Core.suppress_vanilla_drops()
         if !is_creative {
-            drop_items_split(ev.dim, block_center(p), mc_hash("flower_pot"), 1u32, 0u32)
+            if drop_items_split(ev.dim, block_center(p), mc_hash("flower_pot"), 1u32, 0u32) > 0u32 {
+                marrow.Core.cancel_event()
+                return
+            }
             let sp: u8 = sapling_species(t.idx)
             let sd: u8 = species_spec(sp).seed_idx
             if sd != IDX_NONE {
-                drop_items_split(ev.dim, block_center(p), dt_hash(seed_item_path(sd)), 1u32, 0u32)
+                if drop_or_queue(mut st.store, ev.dim, p, block_center(p), dt_hash(seed_item_path(sd)), 1u32) {
+                    st.dirty = true
+                }
             }
         }
         return
     }
 
+    if t.kind == SK_LEAVES && !leaves_spec(t.idx).is_wart {
+        queue_leaf_coll(mut st.cache, pos_key(ev.dim, p.x, p.y, p.z), false)
+        return
+    }
+
     if t.kind == SK_ROOTY {
         marrow.Core.suppress_vanilla_drops()
-        let _ = st.store.root_species.remove(pos_key(ev.dim, p.x, p.y, p.z))
-        st.dirty = true
         if !is_creative && t.idx != SOIL_IDX_WATER {
-            drop_items_split(ev.dim, block_center(p), mc_hash(soil_prim_path(t.idx)), 1u32, 0u32)
+            if drop_items_split(ev.dim, block_center(p), mc_hash(soil_prim_path(t.idx)), 1u32, 0u32) > 0u32 {
+                marrow.Core.cancel_event()
+                return
+            }
         }
+        let rk: PosKey = pos_key(ev.dim, p.x, p.y, p.z)
+        let _ = st.store.root_species.remove(rk)
+        queue_root_tint(mut st.cache, rk, 0u32)
+        st.dirty = true
         // If a tree stood on top of this rooty block, fell it cleanly.
         let up: Pos3 = pos_step(p, DIR_UP)
         if wt_get_tag(mut st.cache, ev.dim, up).kind == SK_BRANCH {
@@ -907,15 +1470,30 @@ priv fn do_block_interact(mut st: LiveState, ev: marrow.EventContext) needs { ma
 
     // 2. Dendro Potion
     if ih == dt_hash("dendro_potion") {
-        let mid: u32 = if pid != 0u32 { marrow.WorldRead.player_slot_get(pid, slot).aux_val.to_u32() } else { ev.meta_id }
+        let prev: marrow.StackHandle = if pid != 0u32 { marrow.WorldRead.player_slot_get(pid, slot) } else { marrow.stack_handle_empty() }
+        let mid: u32 = if pid != 0u32 { prev.aux_val.to_u32() } else { ev.meta_id }
+        if mid == marrow.META_ID_INVALID {
+            return
+        }
         let pidx: u8 = read_potion_index(mid)
+        if !can_apply_dendro_potion(mut st.cache, st.store, ev.dim, p, pidx) {
+            return
+        }
+        let need_swap: bool = !is_creative && pid != 0u32
+        if need_swap {
+            if stack_hash(prev) != ih || prev.amount != 1i64 {
+                return
+            }
+            if !marrow.WorldWrite.set_player_slot(pid, slot, make_stack(mc_hash("glass_bottle"), 1i64, 0u32)) {
+                return
+            }
+        }
         if apply_dendro_potion(mut st.cache, mut st.store, ev.dim, p, pidx) {
             st.dirty = true
-            if !is_creative && pid != 0u32 {
-                let _: bool = marrow.WorldWrite.set_player_slot(pid, slot, make_stack(mc_hash("glass_bottle"), 1i64, 0u32))
-            }
             mark_used(mut st, pid, tick)
             marrow.Core.cancel_event()
+        } else if need_swap {
+            let _: bool = marrow.WorldWrite.set_player_slot(pid, slot, prev)
         }
         return
     }
@@ -925,14 +1503,20 @@ priv fn do_block_interact(mut st: LiveState, ev: marrow.EventContext) needs { ma
         let dst: Pos3 = if t.kind == SK_REPLACEABLE && ev.face == DIR_UP { p } else if ev.face < 6u8 { pos_step(p, ev.face) } else { pos_step(p, DIR_UP) }
         let dt: StateTag = wt_get_tag(mut st.cache, ev.dim, dst)
         if state_tag_is_free(dt) {
-            if wt_set_name(mut st.cache, ev.dim, dst, "minecraft:dirt") {
-                marrow.WorldWrite.play_sound(mc_hash("block.gravel.place"), 0u64, ev.dim, block_center(dst), 1.0f32, 0.8f32, 0u16)
-                if !is_creative && pid != 0u32 {
-                    let _: bool = marrow.WorldWrite.set_player_slot(pid, slot, make_stack(mc_hash("bucket"), 1i64, 0u32))
+            let .Some(dirt_sid) = resolve_state_id(mut st.cache, "minecraft:dirt") else { return }
+            if !is_creative && pid != 0u32 {
+                let prev: marrow.StackHandle = marrow.WorldRead.player_slot_get(pid, slot)
+                if stack_hash(prev) != ih || prev.amount != 1i64 || prev.aux_val.to_u32() == marrow.META_ID_INVALID {
+                    return
                 }
-                mark_used(mut st, pid, tick)
-                marrow.Core.cancel_event()
+                if !marrow.WorldWrite.set_player_slot(pid, slot, make_stack(mc_hash("bucket"), 1i64, 0u32)) {
+                    return
+                }
             }
+            wt_set_id(mut st.cache, ev.dim, dst, dirt_sid)
+            marrow.WorldWrite.play_sound(mc_hash("block.gravel.place"), 0u64, ev.dim, block_center(dst), 1.0f32, 0.8f32, 0u16)
+            mark_used(mut st, pid, tick)
+            marrow.Core.cancel_event()
         }
         return
     }
@@ -943,21 +1527,25 @@ priv fn do_block_interact(mut st: LiveState, ev: marrow.EventContext) needs { ma
         let sp_idx: u8 = seed_species(sd)
         if t.kind == SK_FLOWER_POT {
             let sap_i: u8 = species_spec(sp_idx).sapling_idx
-            if sap_i != IDX_NONE && consume_one_held(pid, slot, ih, is_creative) {
-                let _: bool = wt_set_name(mut st.cache, ev.dim, p, "dynamictrees:potted_sapling[species=${species_name(sp_idx)}]")
-                mark_used(mut st, pid, tick)
-                marrow.Core.cancel_event()
+            if sap_i != IDX_NONE {
+                let .Some(pot_sid) = resolve_state_id(mut st.cache, "dynamictrees:potted_sapling[species=${species_name(sp_idx)}]") else { return }
+                if consume_one_held(pid, slot, ih, is_creative) {
+                    wt_set_id(mut st.cache, ev.dim, p, pot_sid)
+                    mark_used(mut st, pid, tick)
+                    marrow.Core.cancel_event()
+                }
             }
             return
         }
         let dst: Pos3 = if t.kind == SK_REPLACEABLE { p } else if ev.face == DIR_UP || ev.face >= 6u8 { pos_step(p, DIR_UP) } else { pos_step(p, ev.face) }
+        let prev_sid: u32 = wt_get_id(st.cache, ev.dim, dst)
         if plant_sapling(mut st.cache, ev.dim, dst, sp_idx) {
             if consume_one_held(pid, slot, ih, is_creative) {
                 marrow.WorldWrite.play_sound(mc_hash("block.grass.place"), 0u64, ev.dim, block_center(dst), 1.0f32, 0.9f32, 0u16)
                 mark_used(mut st, pid, tick)
                 marrow.Core.cancel_event()
             } else {
-                wt_set_id(mut st.cache, ev.dim, dst, 0u32)
+                wt_set_id(mut st.cache, ev.dim, dst, prev_sid)
             }
         }
         return
@@ -967,27 +1555,33 @@ priv fn do_block_interact(mut st: LiveState, ev: marrow.EventContext) needs { ma
     if t.kind == SK_POTTED && !sneaking {
         let sp: u8 = sapling_species(t.idx)
         let ssd: u8 = species_spec(sp).seed_idx
-        if wt_set_name(mut st.cache, ev.dim, p, "minecraft:flower_pot") {
-            if ssd != IDX_NONE {
-                drop_items_split(ev.dim, block_center(p), dt_hash(seed_item_path(ssd)), 1u32, 0u32)
+        let .Some(empty_pot_sid) = resolve_state_id(mut st.cache, "minecraft:flower_pot") else { return }
+        if ssd != IDX_NONE {
+            if drop_items_split(ev.dim, block_center(p), dt_hash(seed_item_path(ssd)), 1u32, 0u32) > 0u32 {
+                return
             }
-            mark_used(mut st, pid, tick)
-            marrow.Core.cancel_event()
         }
+        wt_set_id(mut st.cache, ev.dim, p, empty_pot_sid)
+        mark_used(mut st, pid, tick)
+        marrow.Core.cancel_event()
         return
     }
 
     // 6. Harvest mature apple / cocoa on right-click
     if t.kind == SK_APPLE && t.val >= 3u8 {
+        if drop_items_split(ev.dim, block_center(p), mc_hash("apple"), 1u32, 0u32) > 0u32 {
+            return
+        }
         wt_set_id(mut st.cache, ev.dim, p, 0u32)
-        drop_items_split(ev.dim, block_center(p), mc_hash("apple"), 1u32, 0u32)
         marrow.WorldWrite.play_sound(mc_hash("block.sweet_berry_bush.pick_berries"), 0u64, ev.dim, block_center(p), 1.0f32, 1.0f32, 0u16)
         marrow.Core.cancel_event()
         return
     }
     if t.kind == SK_COCOA && t.val >= 2u8 {
+        if drop_items_split(ev.dim, block_center(p), dt_hash("cocoa_seed"), 1u32, 0u32) > 0u32 {
+            return
+        }
         wt_set_id(mut st.cache, ev.dim, p, 0u32)
-        drop_items_split(ev.dim, block_center(p), dt_hash("cocoa_seed"), 1u32, 0u32)
         marrow.WorldWrite.play_sound(mc_hash("block.wood.break"), 0u64, ev.dim, block_center(p), 1.0f32, 1.0f32, 0u16)
         marrow.Core.cancel_event()
         return
@@ -995,6 +1589,13 @@ priv fn do_block_interact(mut st: LiveState, ev: marrow.EventContext) needs { ma
 
     // 7. Axe stripping on branches / trunk_shell / hidden creaking heart
     if (t.kind == SK_BRANCH || t.kind == SK_TRUNK_SHELL) && is_vanilla_axe(ih) && !sneaking {
+        let cp: Pos3 = if t.kind == SK_TRUNK_SHELL { shell_core_pos(p, t) } else { p }
+        let ct: StateTag = if t.kind == SK_TRUNK_SHELL { wt_get_tag(mut st.cache, ev.dim, cp) } else { t }
+        if ct.kind == SK_BRANCH && ct.aux == 3u8 {
+            if store_add_heart(mut st.store, pos_key(ev.dim, cp.x, cp.y, cp.z)) {
+                st.dirty = true
+            }
+        }
         if strip_branch(mut st.cache, st.cfg, ev.dim, p) {
             if !is_creative && pid != 0u32 {
                 let _ = marrow.WorldWrite.damage_player_item(pid, slot, 1u32)
@@ -1130,28 +1731,128 @@ priv fn do_block_event(mut st: LiveState, ev: marrow.BlockHookEvent) needs { mar
         } else if t.kind == SK_COCOA && t.val < 2u8 && rng_next_u32(mut st.rng, 5u32) == 0u32 {
             let _: bool = wt_set_name(mut st.cache, ev.dim, p, "dynamictrees:cocoa[age=${t.val + 1u8},facing=${dir_name(t.aux)},radius_offset=${t.mask}]")
         } else if t.kind == SK_BRANCH && t.aux == 3u8 {
-            // Update creaking_heart_state (dormant by day, awake by night, uprooted if unsupported).
-            let up_ok: bool = wt_get_tag(mut st.cache, ev.dim, pos_step(p, DIR_UP)).kind == SK_BRANCH
-            let dn_ok: bool = wt_get_tag(mut st.cache, ev.dim, pos_step(p, DIR_DOWN)).kind == SK_BRANCH
+            if store_add_heart(mut st.store, pos_key(ev.dim, p.x, p.y, p.z)) {
+                st.dirty = true
+            }
+            let has_logs: bool = creaking_heart_has_logs(mut st.cache, ev.dim, p)
             let is_night: bool = match marrow.WorldRead.world_info(ev.dim) {
                 .Some(wi) => {
-                    let tod: i64 = wi.day_time % 24000i64
-                    tod >= 12600i64 && tod <= 23400i64
+                    let tod: i64 = ((wi.day_time % 24000i64) + 24000i64) % 24000i64
+                    (tod >= 12600i64 && tod <= 23400i64) || wi.thunder > 0.5f32
                 },
                 .None => false,
             }
-            let want_cv: u8 = if !up_ok || !dn_ok { 0u8 } else if is_night { 2u8 } else { 1u8 }
+            let want_cv: u8 = if !has_logs { 0u8 } else if is_night { 2u8 } else { 1u8 }
             let cur_cv: u8 = (t.flags >> 2u8) & 3u8
             if want_cv != cur_cv {
                 let nf: u8 = (t.flags & 3u8) | (want_cv << 2u8)
-                let _ = set_branch_at(mut st.cache, st.cfg, ev.dim, p, t.idx, 3u8, t.val, nf, false, false)
+                let _ = set_branch_at(mut st.cache, st.cfg, ev.dim, p, t.idx, 3u8, t.val, nf, true, false)
+            }
+        }
+        return
+    }
+
+    if ev.kind == marrow.BEV_FALL_ON {
+        if !st.cfg.enable_canopy_crash || t.kind != SK_LEAVES || leaves_spec(t.idx).is_wart {
+            return
+        }
+        let is_living: bool = (ev.flags & marrow.BEV_FLAG_LIVING) != 0u32
+        let min_x: i32 = p.x
+        let max_x: i32 = p.x
+        let min_z: i32 = p.z
+        let max_z: i32 = p.z
+        if ev.entity_id != 0u64 {
+            if marrow.WorldRead.entity_get(ai.EntityId { bits: ev.entity_id }) is .Some(info) {
+                if (info.flags & marrow.ENTITY_FLAG_LIVING) != 0u32 {
+                    is_living = true
+                }
+                min_x = clamp_i32(std.f64.floor(info.bb_min.x + 0.001f64).to_i32(), p.x - 2i32, p.x + 2i32)
+                max_x = clamp_i32(std.f64.floor(info.bb_max.x - 0.001f64).to_i32(), p.x - 2i32, p.x + 2i32)
+                min_z = clamp_i32(std.f64.floor(info.bb_min.z + 0.001f64).to_i32(), p.z - 2i32, p.z + 2i32)
+                max_z = clamp_i32(std.f64.floor(info.bb_max.z - 0.001f64).to_i32(), p.z - 2i32, p.z + 2i32)
+            }
+        }
+        if !is_living {
+            return
+        }
+        let orig_fd: f32 = marrow.block_event_fall_distance(ev)
+        if orig_fd <= 0.0f32 {
+            return
+        }
+        let fd: f32 = orig_fd - 1.0f32
+        let min_y: i32 = match marrow.WorldRead.world_info(ev.dim) {
+            .Some(wi) => wi.min_y,
+            .None => -64i32,
+        }
+        let snd_name: str = if t.idx == LV_CHERRY {
+            "block.cherry_leaves.break"
+        } else if t.idx == LV_AZALEA || t.idx == LV_FLOWERING_AZALEA {
+            "block.azalea_leaves.break"
+        } else {
+            "block.grass.break"
+        }
+        let vol: f32 = clamp_f32(orig_fd / 16.0f32, 0.0f32, 3.0f32)
+        if vol > 0.01f32 {
+            marrow.WorldWrite.play_sound(mc_hash(snd_name), 0u64, ev.dim, block_center(p), vol, 1.0f32, 0u16)
+        }
+        let crushing: bool = true
+        let has_leaves: bool = true
+        let crushed_any: bool = false
+        let iy: i32 = 0i32
+        while iy < 24i32 && fd > 3.0f32 && crushing && (p.y - iy) >= min_y {
+            if has_leaves {
+                fd = fd * 0.66f32
+                has_leaves = false
+            }
+            let ix: i32 = min_x
+            while ix <= max_x {
+                let iz: i32 = min_z
+                while iz <= max_z {
+                    let ip: Pos3 = pos3(ix, p.y - iy, iz)
+                    let ct: StateTag = wt_get_tag(mut st.cache, ev.dim, ip)
+                    if ct.kind == SK_LEAVES && !leaves_spec(ct.idx).is_wart {
+                        has_leaves = true
+                        crushed_any = true
+                        queue_leaf_coll(mut st.cache, pos_key(ev.dim, ip.x, ip.y, ip.z), false)
+                        wt_set_id(mut st.cache, ev.dim, ip, 0u32)
+                    } else if !state_tag_is_free(ct) {
+                        crushing = false
+                    }
+                    iz += 1i32
+                }
+                ix += 1i32
+            }
+            iy += 1i32
+        }
+        let out_milli: u32 = if fd <= 0.0f32 { 0u32 } else { (fd * 1000.0f32).to_u32() }
+        let rflags: u32 = if crushed_any {
+            marrow.BEV_REPLY_CANCEL | marrow.BEV_REPLY_SET_FALL_DIST
+        } else {
+            marrow.BEV_REPLY_SET_FALL_DIST
+        }
+        let _: bool = marrow.WorldWrite.block_event_reply(rflags, out_milli, 0u32)
+        return
+    }
+
+    if ev.kind == marrow.BEV_CREAKING_HURT {
+        if ev.aux == 1u8 && t.kind == SK_BRANCH && t.aux == 3u8 {
+            let tick: u64 = marrow.Core.tick()
+            if spread_creaking_resin(mut st.cache, mut st.store, st.cfg, ev.dim, p, tick, mut st.rng) {
+                st.dirty = true
             }
         }
         return
     }
 
     if ev.kind == marrow.BEV_NEIGHBOR_CHANGED {
-        if t.kind == SK_SAPLING {
+        if t.kind == SK_BRANCH || t.kind == SK_SURFACE_ROOT || t.kind == SK_TRUNK_SHELL || t.kind == SK_AERIAL_ROOT {
+            if t.kind == SK_BRANCH && t.aux == 3u8 {
+                if store_add_heart(mut st.store, pos_key(ev.dim, p.x, p.y, p.z)) {
+                    st.dirty = true
+                }
+            }
+            refresh_conn_at(mut st.cache, ev.dim, p)
+        } else if t.kind == SK_SAPLING {
             let sp: u8 = sapling_species(t.idx)
             let below: StateTag = wt_get_tag(mut st.cache, ev.dim, pos_step(p, DIR_DOWN))
             if !species_accepts_soil(sp, state_tag_soil_mask(below), false) {
@@ -1159,7 +1860,9 @@ priv fn do_block_event(mut st: LiveState, ev: marrow.BlockHookEvent) needs { mar
                 if st.cfg.dynamic_sapling_drops {
                     let sd: u8 = species_spec(sp).seed_idx
                     if sd != IDX_NONE {
-                        drop_items_split(ev.dim, block_center(p), dt_hash(seed_item_path(sd)), 1u32, 0u32)
+                        if drop_or_queue(mut st.store, ev.dim, p, block_center(p), dt_hash(seed_item_path(sd)), 1u32) {
+                            st.dirty = true
+                        }
                     }
                 }
             }
@@ -1168,7 +1871,9 @@ priv fn do_block_event(mut st: LiveState, ev: marrow.BlockHookEvent) needs { mar
             if sup.kind != SK_BRANCH || sup.idx != FAM_JUNGLE || sup.val < 4u8 {
                 wt_set_id(mut st.cache, ev.dim, p, 0u32)
                 if t.val >= 2u8 {
-                    drop_items_split(ev.dim, block_center(p), dt_hash("cocoa_seed"), 1u32, 0u32)
+                    if drop_or_queue(mut st.store, ev.dim, p, block_center(p), dt_hash("cocoa_seed"), 1u32) {
+                        st.dirty = true
+                    }
                 }
             } else if sup.val <= 8u8 && sup.val != t.mask {
                 let _: bool = wt_set_name(mut st.cache, ev.dim, p, "dynamictrees:cocoa[age=${t.val},facing=${dir_name(t.aux)},radius_offset=${sup.val}]")
@@ -1177,7 +1882,9 @@ priv fn do_block_event(mut st: LiveState, ev: marrow.BlockHookEvent) needs { mar
             if wt_get_tag(mut st.cache, ev.dim, pos_step(p, DIR_UP)).kind != SK_LEAVES {
                 wt_set_id(mut st.cache, ev.dim, p, 0u32)
                 if t.val >= 3u8 {
-                    drop_items_split(ev.dim, block_center(p), mc_hash("apple"), 1u32, 0u32)
+                    if drop_or_queue(mut st.store, ev.dim, p, block_center(p), mc_hash("apple"), 1u32) {
+                        st.dirty = true
+                    }
                 }
             }
         }
@@ -1200,7 +1907,9 @@ pub fn on_craft_eval() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite 
     }
     if brew_target.0 != 0u64 {
         if ci.slots.len() >= 2u64 {
-            let in_idx: u8 = read_potion_index(ci.slots[0u64].aux_val.to_u32())
+            let in_mid: u32 = ci.slots[0u64].aux_val.to_u32()
+            if in_mid == marrow.META_ID_INVALID { return }
+            let in_idx: u8 = read_potion_index(in_mid)
             if eval_dendro_brewing(ci.slots.view_of(), in_idx, brew_target.0, brew_target.1) is .Some(out_idx) {
                 let patch: Vec<u8> = encode_potion_mcp1(out_idx)
                 let mid: u32 = marrow.WorldWrite.component_merge(0u32, patch.view_of())
@@ -1242,6 +1951,7 @@ pub fn on_chunk_gen() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, 
 }
 
 priv fn do_chunk_gen(mut st: LiveState, ev: marrow.EventContext) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Data } {
+    state_cache_begin_tick(mut st.cache, marrow.Core.tick())
     if st.cache.biomes.is_empty() {
         state_cache_refresh_biomes(mut st.cache)
     }
@@ -1252,9 +1962,25 @@ priv fn do_chunk_gen(mut st: LiveState, ev: marrow.EventContext) needs { marrow.
     }
 }
 
-/// Player join hook (resets per-player rate bucket).
+/// Player join hook (schedules initial `rooty_*` layer-1 tint sync and policy refresh).
 pub fn on_player_join() needs { marrow.Core } {
-    let _ev: marrow.EventContext = marrow.Core.event_context()
+    let ev: marrow.EventContext = marrow.Core.event_context()
+    let .Some(lease) = claim_state() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+    if ev.player_id != 0u32 {
+        let keep: Vec<u32> = Vec.new<u32>()
+        let i: u64 = 0u64
+        while i < sl[0u64].synced_players.len() {
+            if sl[0u64].synced_players[i] != ev.player_id {
+                keep.push(sl[0u64].synced_players[i])
+            }
+            i += 1u64
+        }
+        sl[0u64].synced_players = move keep
+    }
+    sl[0u64].root_tint_resync = true
+    sl[0u64].policies_dirty = true
 }
 
 /// Player leave hook (cleans up per-player rate/use stamps).
@@ -1273,6 +1999,24 @@ pub fn on_player_leave() needs { marrow.Core } {
         i += 1u64
     }
     sl[0u64].rate_buckets = move keep
+    let keep_sp: Vec<u32> = Vec.new<u32>()
+    i = 0u64
+    while i < sl[0u64].synced_players.len() {
+        if sl[0u64].synced_players[i] != ev.player_id {
+            keep_sp.push(sl[0u64].synced_players[i])
+        }
+        i += 1u64
+    }
+    sl[0u64].synced_players = move keep_sp
+    let keep_pt: Vec<PlayerTrack> = Vec.new<PlayerTrack>()
+    i = 0u64
+    while i < sl[0u64].player_tracks.len() {
+        if sl[0u64].player_tracks[i].player_id != ev.player_id {
+            keep_pt.push(sl[0u64].player_tracks[i])
+        }
+        i += 1u64
+    }
+    sl[0u64].player_tracks = move keep_pt
 }
 
 /// Server-authoritative `NetC2s` handler (op-only, rate-limited, strict 6-byte validation).
@@ -1303,6 +2047,7 @@ pub fn on_net_c2s() needs { marrow.Core, marrow.WorldRead, marrow.Net, marrow.Sa
             continue
         }
         if dt_config_apply_field(mut sl[0u64].cfg, fid, val) {
+            sl[0u64].policies_dirty = true
             save_dt_config(sl[0u64].cfg)
         } else {
             sl[0u64].rejected_c2s += 1u64
@@ -1417,6 +2162,22 @@ pub fn on_net_s2c() needs { marrow.Core, marrow.Net, marrow.Ui } {
                 let txt: str = std.text.from_utf8_slice(buf[3u64..(3u64 + slen)]) ?? "".clone()
                 if !txt.is_empty() {
                     let _: bool = marrow.Ui.set_clipboard(txt)
+                }
+            }
+        } else if tag == PKT_S2C_ROOT_TINT && len >= 12u64 {
+            let layer: u8 = buf[1u64]
+            let cnt: u64 = wire.get_u16_le(buf, 2u64).to_u64()
+            let dim: i32 = wire.get_i32_le(buf, 4u64)
+            let rgba: u32 = wire.get_u32_le(buf, 8u64)
+            if layer == 1u8 && cnt <= 128u64 && 12u64 + cnt * 12u64 <= len {
+                let ci: u64 = 0u64
+                while ci < cnt && sl[0u64].client_pending_tints.len() < MAX_PENDING_TINTS {
+                    let off: u64 = 12u64 + ci * 12u64
+                    let tx: i32 = wire.get_i32_le(buf, off)
+                    let ty: i32 = wire.get_i32_le(buf, off + 4u64)
+                    let tz: i32 = wire.get_i32_le(buf, off + 8u64)
+                    sl[0u64].client_pending_tints.push(TintDelta { pos: pos_key(dim, tx, ty, tz), rgba })
+                    ci += 1u64
                 }
             }
         }
@@ -1563,8 +2324,14 @@ priv fn do_command_exec(mut st: LiveState, sender_id: u32, dim: i32, move cmd: D
             }
             let patch: Vec<u8> = encode_staff_mcp1(sd)
             let mid: u32 = marrow.WorldWrite.component_merge(0u32, patch.view_of())
-            let use_mid: u32 = if mid == marrow.META_ID_INVALID { 0u32 } else { mid }
-            drop_items_split(dim, block_center(pos), dt_hash("staff"), 1u32, use_mid)
+            if mid == marrow.META_ID_INVALID {
+                reply_cmd(sender_id, "Failed to encode staff components.")
+                return
+            }
+            if drop_items_split(dim, block_center(pos), dt_hash("staff"), 1u32, mid) > 0u32 {
+                reply_cmd(sender_id, "Failed to spawn staff item.")
+                return
+            }
             reply_cmd(sender_id, "Successfully created staff with species dynamictrees:${species_name(species)}, code ${code} at ${pos.x} ${pos.y} ${pos.z}.")
         },
         .SetCoordXor { xor_val } => {

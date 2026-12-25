@@ -5,10 +5,20 @@ namespace dynamictrees
 
 /// Mod identifier and Minecraft resource namespace.
 pub const MOD_ID: str = "dynamictrees"
-/// Secondary state-property namespace for thick branch `radius` (`1..=24`).
-pub const NS_THICK_PROP: str = "dynamictrees_thick"
-/// Secondary state-property namespace for cocoa pod `age` (`0..=2`).
-pub const NS_POD_PROP: str = "dynamictrees_pod"
+/// Scoped `TBL_STATE_PROP` path for thick branch `radius` (`1..=24`, exposed as `radius`).
+pub const PROP_THICK_RADIUS: str = "thick/radius"
+/// Scoped `TBL_STATE_PROP` path for cocoa pod `age` (`0..=2`, exposed as `age`).
+pub const PROP_POD_AGE: str = "pod/age"
+/// Collision policy ID assigned to non-wart `DynamicLeavesBlock` positions.
+pub const LEAF_COLL_POLICY_ID: u32 = 1u32
+/// Vanilla `FoliageColor.FOLIAGE_BIRCH` (`0xAARRGGBB`).
+pub const TINT_ARGB_BIRCH: u32 = 0xFF80_A755u32
+/// Vanilla `FoliageColor.FOLIAGE_EVERGREEN` (`0xAARRGGBB`).
+pub const TINT_ARGB_SPRUCE: u32 = 0xFF61_9961u32
+/// Vanilla `FoliageColor.FOLIAGE_MANGROVE` (`0xAARRGGBB`).
+pub const TINT_ARGB_MANGROVE: u32 = 0xFF92_C648u32
+/// Upstream azalea leaf falling-particle tint (`-9399763`, `0xAARRGGBB`).
+pub const TINT_ARGB_AZALEA_PARTICLE: u32 = 0xFF70_922Du32
 /// Creative tab path (`dynamictrees:dynamictrees`).
 pub const TAB_PATH: str = "dynamictrees"
 
@@ -72,6 +82,14 @@ pub const MAX_ACTIVE_FALLING: u64 = 32u64
 pub const MAX_ACTIVE_EFFECTORS: u64 = 128u64
 /// Hard bound on tracked dropped seed item entities.
 pub const MAX_TRACKED_SEEDS: u64 = 512u64
+/// Hard bound on tracked `pale_oak_creaking_heart_branch` positions.
+pub const MAX_CREAKING_HEARTS: u64 = 2048u64
+/// Hard bound on persisted retryable item drops (fault-injection safety).
+pub const MAX_QUEUED_DROPS: u64 = 4096u64
+/// Hard bound on queued client/server per-position rooty tint updates.
+pub const MAX_PENDING_TINTS: u64 = 16_384u64
+/// Hard bound on queued leaf collision-policy updates per flush.
+pub const MAX_PENDING_LEAF_COLL: u64 = 16_384u64
 /// Hard bound on `JoCode` string length in bytes.
 pub const MAX_JOCODE_BYTES: u64 = 1024u64
 /// Creative-mode Woodland Staff raycast reach in blocks.
@@ -132,6 +150,8 @@ pub const PKT_S2C_FALL_REMOVE: u8 = 3u8
 pub const PKT_S2C_CLIPBOARD: u8 = 4u8
 /// S2C packet tag: server config snapshot.
 pub const PKT_S2C_CONFIG: u8 = 5u8
+/// S2C packet tag: batched per-position `rooty_*` layer-1 tint update (`0xRRGGBBAA`, `0` clears).
+pub const PKT_S2C_ROOT_TINT: u8 = 6u8
 /// C2S packet tag: request server config change (requires `perm_level >= 2`).
 pub const PKT_C2S_CONFIG_SET: u8 = 1u8
 

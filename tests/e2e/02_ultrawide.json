@@ -273,6 +273,38 @@
     },
     {
       "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/dt settree -20 63 14 dynamictrees:oak JJJOJxx+Xz89v0hPtuPf 0 10"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/dt settree -8 63 21 dynamictrees:birch JJJJxOJx+Xz+nvy+f0h96yPp 0 10"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/dt settree 0 63 22 dynamictrees:spruce JOJxOJJ+Xz+ky89r+S+mfk9zftXyWU9+b0nr+kmXfty+fv 0 10"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/dt settree 8 63 21 dynamictrees:acacia JJxOOOP0ft16+b6+nuvb6RxmnXX 0 10"
+      }
+    },
+    {
+      "method": "POST",
       "path": "/wait",
       "body": {
         "ticks": 16

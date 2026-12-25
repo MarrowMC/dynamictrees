@@ -521,8 +521,8 @@ priv fn pd_candidate(seed: u64, gx: i32, gz: i32) -> PdCand {
     let x: i32 = gx * 4i32 + (h & 3u64).to_i32()
     let z: i32 = gz * 4i32 + ((h >> 2u64) & 3u64).to_i32()
     let n: f32 = value_noise_2d(seed ^ 0x5241_4449_5553u64, x, z, 1.0f32 / 64.0f32)
-    // Radius in 2..=8 (weighted toward 3..6 like upstream BiomeRadiusCoordinator).
-    let r_i: i32 = clamp_i32(2i32 + std.f32.floor(n * 6.5f32).to_i32(), 2i32, 8i32)
+    // Radius in 2..=6 (weighted toward 3..5 like upstream BiomeRadiusCoordinator for lush forests).
+    let r_i: i32 = clamp_i32(2i32 + std.f32.floor(n * 4.6f32).to_i32(), 2i32, 6i32)
     let prio: u64 = mix64(h ^ 0xA5A5_5A5A_1234_5678u64)
     PdCand { x, z, r: r_i.to_u8(), prio, gx, gz }
 }
@@ -1085,23 +1085,27 @@ priv fn bstr(v: bool) -> str {
     if v { "true" } else { "false" }
 }
 
+/// Returns the canonical `0xRRGGBBAA` root-overlay tint for a `rooty_*` block of `species_idx`.
+@budget(max_heap_allocs: 0)
+pub fn rooty_tint_rgba(species_idx: u8, is_water: bool) -> u32 {
+    let fam: u8 = if species_idx < SPECIES_COUNT { species_spec(species_idx).family } else { FAM_OAK }
+    let fs: FamilySpec = family_spec(fam)
+    let rgb: u32 = if is_water { fs.bark_rgb } else { fs.ring_rgb }
+    ((rgb & 0x00FF_FFFFu32) << 8u32) | 0xFFu32
+}
+
 /// Formats a canonical branch `BlockState` string for `WorldRead.block_state_id`.
-pub fn format_branch_state(fam: u8, variant: u8, radius: u8, conn_mask: u8, waterlogged: bool, heart_flags: u8) -> str {
+/// Neighbor-aware 6-way sleeves are baked dynamically by `marrow:connected_radius`.
+pub fn format_branch_state(fam: u8, variant: u8, radius: u8, _conn_mask: u8, waterlogged: bool, heart_flags: u8) -> str {
     let max_r: u8 = family_spec(fam).max_radius
     let r: u8 = if radius < 1u8 { 1u8 } else if radius > max_r { max_r } else { radius }
     let wl: bool = waterlogged && r <= MAX_RADIUS_WATERLOG
-    let d: str = bstr((conn_mask & 1u8) != 0u8)
-    let u: str = bstr((conn_mask & 2u8) != 0u8)
     if variant == 3u8 && fam == FAM_PALE_OAK {
         let hid: str = bstr((heart_flags & 2u8) != 0u8)
         let cv: u8 = (heart_flags >> 2u8) & 3u8
         let cs: str = if cv == 0u8 { "uprooted" } else if cv == 2u8 { "awake" } else { "dormant" }
-        return "dynamictrees:pale_oak_creaking_heart_branch[creaking_heart_state=${cs},down=${d},hidden=${hid},radius=${r},up=${u},waterlogged=${bstr(wl)}]"
+        return "dynamictrees:pale_oak_creaking_heart_branch[creaking_heart_state=${cs},hidden=${hid},radius=${r},waterlogged=${bstr(wl)}]"
     }
-    let n: str = bstr((conn_mask & 4u8) != 0u8)
-    let s: str = bstr((conn_mask & 8u8) != 0u8)
-    let w: str = bstr((conn_mask & 16u8) != 0u8)
-    let e: str = bstr((conn_mask & 32u8) != 0u8)
     let name: str = if variant == 2u8 && fam == FAM_PALE_OAK {
         "resin_pale_oak_branch".clone()
     } else if variant == 1u8 {
@@ -1109,7 +1113,7 @@ pub fn format_branch_state(fam: u8, variant: u8, radius: u8, conn_mask: u8, wate
     } else {
         "${family_name(fam)}_branch"
     }
-    "dynamictrees:${name}[down=${d},east=${e},north=${n},radius=${r},south=${s},up=${u},waterlogged=${bstr(wl)},west=${w}]"
+    "dynamictrees:${name}[radius=${r},waterlogged=${bstr(wl)}]"
 }
 
 /// Formats a canonical `rooty_*` `BlockState` string.
@@ -1136,20 +1140,16 @@ pub fn format_leaves_state(leaves_idx: u8, hydro: u8, persistent: bool, waterlog
     "dynamictrees:${p}[distance=${h},persistent=${bstr(persistent)},waterlogged=${bstr(waterlogged)}]"
 }
 
-/// Formats a canonical `trunk_shell` `BlockState` string.
-pub fn format_shell_state(core_dir: u8, core_radius: u8, waterlogged: bool) -> str {
-    let cr: u8 = if core_radius < 9u8 { 9u8 } else if core_radius > 24u8 { 24u8 } else { core_radius }
-    "dynamictrees:trunk_shell[core_dir=${surround_name(core_dir)},core_radius=${cr},waterlogged=${bstr(waterlogged)}]"
+/// Formats a canonical `trunk_shell` `BlockState` string (exact protrusion via `set_block_shape`).
+pub fn format_shell_state(core_dir: u8, _core_radius: u8, waterlogged: bool) -> str {
+    "dynamictrees:trunk_shell[core_dir=${surround_name(core_dir)},waterlogged=${bstr(waterlogged)}]"
 }
 
 /// Formats a canonical `*_root` `SurfaceRootBlock` `BlockState` string.
-pub fn format_surface_root_state(fam: u8, radius: u8, hmask: u8, waterlogged: bool) -> str {
+/// Stepped 4-way `NONE/LOW/MID/HIGH` sleeves are baked dynamically by `marrow:connected_radius`.
+pub fn format_surface_root_state(fam: u8, radius: u8, _hmask: u8, waterlogged: bool) -> str {
     let r: u8 = if radius < 1u8 { 1u8 } else if radius > 8u8 { 8u8 } else { radius }
-    let n: str = bstr((hmask & 1u8) != 0u8)
-    let s: str = bstr((hmask & 2u8) != 0u8)
-    let w: str = bstr((hmask & 4u8) != 0u8)
-    let e: str = bstr((hmask & 8u8) != 0u8)
-    "dynamictrees:${family_name(fam)}_root[east=${e},north=${n},radius=${r},south=${s},waterlogged=${bstr(waterlogged)},west=${w}]"
+    "dynamictrees:${family_name(fam)}_root[radius=${r},waterlogged=${bstr(waterlogged)}]"
 }
 
 /// Formats a canonical `mangrove_roots` / `mossy_mangrove_roots` `BlockState` string.

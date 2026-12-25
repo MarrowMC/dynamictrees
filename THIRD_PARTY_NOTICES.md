@@ -29,6 +29,6 @@ This repository is an **unofficial Marrow port** of **Dynamic Trees**. It is not
   - All Java source, Gradle build scripts, `gradlew`/`gradlew.bat`, and loader metadata (all `.blood` code is written clean-room).
   - `assets/dynamictrees/textures/patchouli/**`, `assets/dynamictrees/patchouli_books/**`, `data/dynamictrees/patchouli_books/**`, `textures/item/manual.png`, and `models/item/manual.json` (optional Patchouli mod integration; excluded to avoid bundling unused/GUI-derived book assets).
   - `assets/dynamictrees/textures/block/test.png`, `logo.png` (512x96 banner), and `header.png`.
-  - `data/dynamictrees/structures/village/plains/town_centers/plains_meeting_point_3.nbt` and `data/minecraft/worldgen/**` (rely on custom `StructurePoolElementType` / `BlockStateProviderType` codecs and modified vanilla village NBT; tracked under `GAP-DT-01`).
+  - `data/dynamictrees/structures/village/plains/town_centers/plains_meeting_point_3.nbt` and `data/minecraft/worldgen/**` (modified vanilla village NBT and loader-specific worldgen codecs; replaced by clean-room declarative `data/dynamictrees/marrow_worldgen/*.json` removal and swap rules).
   - `assets/dynamictrees/shaders/**` (unused loader shader).
-  - `assets/minecraft/atlases/blocks.json` (uses custom `dynamictrees:thick_branch_rings` `SpriteSource`; tracked under `GAP-DT-02`).
+  - Note: `assets/minecraft/atlases/blocks.json` is authored in Marrow's `marrow:concentric_rings` format (mirroring upstream's 23 unique `*_log_top`/`*_stem_top`/`creaking_heart_top` entries at `scale: 3`), and `assets/dynamictrees/marrow_models/*.json` uses Marrow's `marrow:connected_radius` format.
