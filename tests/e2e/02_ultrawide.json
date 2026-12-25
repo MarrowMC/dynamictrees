@@ -1,0 +1,488 @@
+{
+  "version": 1,
+  "id": "02_ultrawide",
+  "title": "Dynamic Trees 26.4.1 Ultrawide Grove, Creative Tab & ConfigScreen (3440x1440)",
+  "description": "Verifies panoramic showcase grove, creative tab, and centered native ConfigScreen at 3440x1440 guiScale 3.",
+  "mods": [
+    "dynamictrees"
+  ],
+  "mc_versions": [
+    "26.4.1"
+  ],
+  "strict_input": true,
+  "strict_logs": true,
+  "max_unloaded_server_data": 0,
+  "allow_log_patterns": [
+    "Failed to fetch user properties",
+    "Failed to fetch Realms feature flags",
+    "loader_get_json: Failed to open JSON file",
+    "MinecraftClientHttpException[type=HTTP_ERROR, status=401, response=ErrorResponse[path=/player/attributes",
+    "MinecraftClientHttpException[type=HTTP_ERROR, status=401, response=null]",
+    "Command failed (result=0): /",
+    "Command failed (result=0): fill ",
+    "Command failed (result=0): setblock ",
+    "Command failed (result=0): save-all"
+  ],
+  "seed": "0x445452454554",
+  "seed_u64": 75128949982548,
+  "viewport": [
+    3440,
+    1440
+  ],
+  "gui_scale": 3,
+  "env": {
+    "ALSOFT_DRIVERS": "null"
+  },
+  "options": {
+    "version": 5141,
+    "onboardAccessibility": false,
+    "tutorialStep": "none",
+    "narrator": 0,
+    "soundCategory_master": 0,
+    "guiScale": 3,
+    "overrideWidth": 3440,
+    "overrideHeight": 1440,
+    "renderClouds": "false",
+    "graphicsMode": 1,
+    "bobView": false,
+    "fov": 70,
+    "gamma": 0.5,
+    "pauseOnLostFocus": false
+  },
+  "world": {
+    "name": "dt_uw",
+    "preset": "superflat",
+    "mode": "creative",
+    "cheats": true,
+    "time": 6000,
+    "weather": "clear"
+  },
+  "preamble": [
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamerule send_command_feedback false"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamerule command_block_output false"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamerule show_advancement_messages false"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamerule advance_time false"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamerule advance_weather false"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamerule spawn_mobs false"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamerule random_tick_speed 0"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/time set 6000"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/weather clear 1000000"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/difficulty peaceful"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamemode creative @p"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/clear @p"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "teleport",
+        "pos": [
+          4,
+          66,
+          -4
+        ],
+        "yaw": 0,
+        "pitch": 4,
+        "dim": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -24 62 -10 28 62 24 minecraft:dirt"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -24 63 -10 28 63 24 minecraft:grass_block"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -24 64 -10 28 76 24 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill -24 77 -10 28 88 24 minecraft:air"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 9 63 11 15 63 17 minecraft:crimson_nylium"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/fill 17 63 11 23 63 17 minecraft:warped_nylium"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/dt settree -12 63 14 dynamictrees:cherry JJxxOOOOPvWXvz86q+bxxfneZn18niky8+SiS9ppxx76X 0 10"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/dt settree -4 63 14 dynamictrees:azalea KORxx+f186y+vnk 0 10"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/dt settree 4 63 14 dynamictrees:pale_oak JJJJJOOXnzec99udfVX 0 10"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/dt settree 12 63 14 dynamictrees:crimson JJJJOOOJOPy9+fvy8+fv 0 10"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/dt settree 20 63 14 dynamictrees:warped JJJJJOOOJOPy9+fvy8+fv 0 10"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 16
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 10
+      }
+    }
+  ],
+  "steps": [
+    {
+      "type": "wait_state",
+      "field": "client.ready",
+      "value": true,
+      "timeout_ms": 30000,
+      "poll_ms": 50
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        -12,
+        64,
+        14
+      ],
+      "block": "dynamictrees:cherry_branch"
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        -4,
+        64,
+        14
+      ],
+      "block": "dynamictrees:oak_branch"
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        4,
+        64,
+        14
+      ],
+      "block": "dynamictrees:pale_oak_branch"
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        12,
+        64,
+        14
+      ],
+      "block": "dynamictrees:crimson_branch"
+    },
+    {
+      "type": "block_state",
+      "pos": [
+        20,
+        64,
+        14
+      ],
+      "block": "dynamictrees:warped_branch"
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "teleport",
+        "pos": [
+          4,
+          68,
+          -4.5
+        ],
+        "yaw": 0,
+        "pitch": -6,
+        "dim": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 8
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 10
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "uw_01_grove_3440.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "uw_01_grove_3440.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "KeyT",
+        "action": "tap"
+      }
+    },
+    {
+      "type": "wait_state",
+      "field": "client.screen_class",
+      "value": "net.minecraft.client.gui.screens.ChatScreen",
+      "timeout_ms": 5000,
+      "poll_ms": 50
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "type_text",
+        "text": "/dtconfig"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "Enter",
+        "action": "tap"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 20
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 8
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "uw_02_config_3440.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "uw_02_config_3440.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "type": "click_node",
+      "id": "mod:dynamictrees/dt.cfg.done",
+      "button": "left"
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 6
+      }
+    },
+    {
+      "type": "wait_state",
+      "field": "client.screen_class",
+      "value": null,
+      "timeout_ms": 5000,
+      "poll_ms": 50
+    }
+  ],
+  "assertions": [
+    {
+      "type": "state_eq",
+      "field": "mc_version",
+      "value": "26.4.1"
+    },
+    {
+      "type": "state_eq",
+      "field": "trap_count",
+      "value": 0
+    },
+    {
+      "type": "state_eq",
+      "field": "quarantined_count",
+      "value": 0
+    }
+  ]
+}

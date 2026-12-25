@@ -1,0 +1,348 @@
+// Unofficial Marrow port of DynamicTreesTeam/DynamicTrees (1.8.0, MIT).
+// Not made by, endorsed by, or affiliated with DynamicTreesTeam, Ferreusveritas, MaxHyper, or Mojang Studios.
+Mod {
+    id: "dynamictrees"
+    name: "Dynamic Trees (Unofficial Marrow Port)"
+    version: "0.0.1"
+    description: "Trees that grow progressively from seed to maturity, with branching trunks, cellular-automata canopies, JoCode Woodland Staff, Dendro Potions, and animated falling trees. Unofficial Marrow port of DynamicTreesTeam/DynamicTrees (1.8.0)."
+    side: .Both
+    sdk: "^0.3.8"
+    mc: ["26.4.1"]
+    license: "MIT"
+    icon: "assets/dynamictrees/icon.png"
+    homepage: "https://github.com/MarrowMC/dynamictrees"
+    issues: "https://github.com/MarrowMC/dynamictrees/issues"
+    repo: "https://github.com/MarrowMC/dynamictrees"
+    authors: ["MarrowMC", "Ferreusveritas (upstream)", "MaxHyper (upstream)"]
+    contributors: [
+        Credit { name: "MarrowMC (unofficial port)", role: "Author", homepage: "https://github.com/MarrowMC/dynamictrees" },
+        Credit { name: "Ferreusveritas (upstream)", role: "Author", homepage: "https://github.com/DynamicTreesTeam/DynamicTrees" },
+        Credit { name: "MaxHyper (upstream)", role: "Maintainer", homepage: "https://github.com/DynamicTreesTeam/DynamicTrees" },
+        Credit { name: "Harley O'Connor (upstream)", role: "Contributor", homepage: "https://github.com/DynamicTreesTeam/DynamicTrees" },
+    ]
+    links: [
+        Link { key: "modmenu.modrinth", url: "https://modrinth.com/mod/dynamictrees" },
+        Link { key: "modmenu.curseforge", url: "https://www.curseforge.com/minecraft/mc-mods/dynamictrees" },
+    ]
+    has_config_screen: true
+    include_c_tags: true
+    namespaces: ["dynamictrees"]
+    caps: [.Render, .WorldRead, .WorldWrite, .Save, .Hud, .Input, .Assets, .Net, .Gen]
+    hooks: [
+        .Init,
+        .Shutdown,
+        .ServerTick,
+        .ClientTick,
+        .Input,
+        .Hud2d,
+        .ScreenLifecycle,
+        .WorldRenderInstanced,
+        .ItemTooltip,
+        .BlockPlace,
+        .BlockBreak,
+        .BlockInteract,
+        .ItemAction,
+        .BlockEvent,
+        .CraftEval,
+        .ChunkGen,
+        .WorldLoad,
+        .WorldSave,
+        .PlayerJoin,
+        .PlayerLeave,
+        .NetC2s,
+        .NetS2c,
+        .ConfigReload,
+        .CommandExec,
+        .ClientCommand,
+    ]
+    commands: [
+        Command {
+            name: "dt"
+            aliases: ["dynamictrees"]
+            side: .Server
+            perm_level: 0
+            executable: false
+            children: [
+                Literal {
+                    name: "gettree"
+                    perm_level: 0
+                    children: [
+                        Arg {
+                            name: "location"
+                            kind: .BlockPos
+                            executable: true
+                            children: [
+                                Arg { name: "code_raw", kind: .Bool, executable: true },
+                            ]
+                        },
+                    ]
+                },
+                Literal {
+                    name: "getroots"
+                    perm_level: 0
+                    children: [
+                        Arg {
+                            name: "location"
+                            kind: .BlockPos
+                            executable: true
+                            children: [
+                                Arg { name: "code_raw", kind: .Bool, executable: true },
+                            ]
+                        },
+                    ]
+                },
+                Literal {
+                    name: "growpulse"
+                    perm_level: 2
+                    children: [
+                        Arg {
+                            name: "location"
+                            kind: .BlockPos
+                            executable: true
+                            children: [
+                                Arg {
+                                    name: "number"
+                                    kind: .Int
+                                    min: 1
+                                    max: 512
+                                    executable: true
+                                    suggestions: ["1", "4", "8", "16", "32", "64"]
+                                },
+                            ]
+                        },
+                    ]
+                },
+                Literal {
+                    name: "killtree"
+                    perm_level: 2
+                    children: [
+                        Arg { name: "location", kind: .BlockPos, executable: true },
+                    ]
+                },
+                Literal {
+                    name: "fertility"
+                    perm_level: 0
+                    children: [
+                        Arg {
+                            name: "location"
+                            kind: .BlockPos
+                            executable: true
+                            children: [
+                                Arg {
+                                    name: "fertility"
+                                    kind: .Int
+                                    min: 0
+                                    max: 15
+                                    perm_level: 2
+                                    executable: true
+                                    suggestions: ["0", "7", "15"]
+                                },
+                            ]
+                        },
+                    ]
+                },
+                Literal {
+                    name: "settree"
+                    perm_level: 2
+                    children: [
+                        Arg {
+                            name: "location"
+                            kind: .BlockPos
+                            children: [
+                                Arg {
+                                    name: "species"
+                                    kind: .Ident
+                                    executable: true
+                                    suggestions: [
+                                        "dynamictrees:acacia",
+                                        "dynamictrees:apple_oak",
+                                        "dynamictrees:azalea",
+                                        "dynamictrees:birch",
+                                        "dynamictrees:cherry",
+                                        "dynamictrees:cocoa",
+                                        "dynamictrees:crimson",
+                                        "dynamictrees:dark_oak",
+                                        "dynamictrees:jungle",
+                                        "dynamictrees:jungle_undergrowth",
+                                        "dynamictrees:mangrove",
+                                        "dynamictrees:mega_crimson",
+                                        "dynamictrees:mega_jungle",
+                                        "dynamictrees:mega_spruce",
+                                        "dynamictrees:mega_warped",
+                                        "dynamictrees:oak",
+                                        "dynamictrees:oak_undergrowth",
+                                        "dynamictrees:pale_oak",
+                                        "dynamictrees:spruce",
+                                        "dynamictrees:swamp_oak",
+                                        "dynamictrees:tall_birch",
+                                        "dynamictrees:warped",
+                                    ]
+                                    children: [
+                                        Arg {
+                                            name: "jo_code"
+                                            kind: .String
+                                            executable: true
+                                            suggestions: ["JP"]
+                                            children: [
+                                                Arg {
+                                                    name: "turns"
+                                                    kind: .Int
+                                                    min: 0
+                                                    max: 3
+                                                    executable: true
+                                                    suggestions: ["0", "1", "2", "3"]
+                                                    children: [
+                                                        Arg {
+                                                            name: "fertility"
+                                                            kind: .Int
+                                                            min: 0
+                                                            max: 15
+                                                            executable: true
+                                                            suggestions: ["0", "7", "15"]
+                                                            children: [
+                                                                Arg { name: "roots_jo_code", kind: .String, executable: true },
+                                                            ]
+                                                        },
+                                                    ]
+                                                },
+                                            ]
+                                        },
+                                    ]
+                                },
+                            ]
+                        },
+                    ]
+                },
+                Literal {
+                    name: "rotatejocode"
+                    perm_level: 0
+                    children: [
+                        Arg {
+                            name: "jo_code"
+                            kind: .String
+                            suggestions: ["JP"]
+                            children: [
+                                Arg {
+                                    name: "turns"
+                                    kind: .Int
+                                    min: 0
+                                    max: 3
+                                    executable: true
+                                    suggestions: ["0", "1", "2", "3"]
+                                },
+                            ]
+                        },
+                    ]
+                },
+                Literal {
+                    name: "createstaff"
+                    perm_level: 2
+                    children: [
+                        Arg {
+                            name: "location"
+                            kind: .BlockPos
+                            children: [
+                                Arg {
+                                    name: "species"
+                                    kind: .Ident
+                                    executable: true
+                                    children: [
+                                        Arg {
+                                            name: "jo_code"
+                                            kind: .String
+                                            executable: true
+                                            children: [
+                                                Arg {
+                                                    name: "color"
+                                                    kind: .Word
+                                                    executable: true
+                                                    suggestions: ["00FFFF", "88FF00", "FF8800"]
+                                                    children: [
+                                                        Arg {
+                                                            name: "readOnly"
+                                                            kind: .Bool
+                                                            executable: true
+                                                            children: [
+                                                                Arg {
+                                                                    name: "maxUses"
+                                                                    kind: .Int
+                                                                    min: 0
+                                                                    max: 65535
+                                                                    executable: true
+                                                                },
+                                                            ]
+                                                        },
+                                                    ]
+                                                },
+                                            ]
+                                        },
+                                    ]
+                                },
+                            ]
+                        },
+                    ]
+                },
+                Literal {
+                    name: "setcoordxor"
+                    perm_level: 2
+                    children: [
+                        Arg {
+                            name: "xor"
+                            kind: .Int
+                            executable: true
+                            suggestions: ["0"]
+                        },
+                    ]
+                },
+                Literal {
+                    name: "clearorphaned"
+                    perm_level: 2
+                    children: [
+                        Arg {
+                            name: "location"
+                            kind: .BlockPos
+                            executable: true
+                            children: [
+                                Arg { name: "radius", kind: .Int, min: 0, max: 4, executable: true },
+                            ]
+                        },
+                    ]
+                },
+                Literal {
+                    name: "purgetrees"
+                    perm_level: 2
+                    children: [
+                        Arg {
+                            name: "location"
+                            kind: .BlockPos
+                            executable: true
+                            children: [
+                                Arg { name: "radius", kind: .Int, min: 0, max: 4, executable: true },
+                            ]
+                        },
+                    ]
+                },
+                Literal {
+                    name: "registry"
+                    perm_level: 0
+                    executable: true
+                    children: [
+                        Arg {
+                            name: "name"
+                            kind: .Word
+                            executable: true
+                            suggestions: ["species", "families", "leaves_properties", "soil_properties", "cell_kits", "growth_logic_kits", "fruits", "pods"]
+                        },
+                    ]
+                },
+            ]
+        },
+        Command {
+            name: "dtconfig"
+            side: .Client
+            perm_level: 0
+            executable: true
+        },
+    ]
+    deps: []
+}

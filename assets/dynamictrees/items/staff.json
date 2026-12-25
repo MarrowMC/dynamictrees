@@ -1,0 +1,18 @@
+{
+  "model": {
+    "type": "minecraft:model",
+    "model": "dynamictrees:item/staff",
+    "tints": [
+      {
+        "type": "minecraft:custom_model_data",
+        "index": 0,
+        "default": -10795217
+      },
+      {
+        "type": "minecraft:custom_model_data",
+        "index": 1,
+        "default": -16711681
+      }
+    ]
+  }
+}

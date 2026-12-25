@@ -1,0 +1,452 @@
+namespace dynamictrees
+
+// Canonical identifiers, direction tables, coordinate keys, deterministic PRNG,
+// item component keys, and network/save constants for Dynamic Trees.
+
+/// Mod identifier and Minecraft resource namespace.
+pub const MOD_ID: str = "dynamictrees"
+/// Secondary state-property namespace for thick branch `radius` (`1..=24`).
+pub const NS_THICK_PROP: str = "dynamictrees_thick"
+/// Secondary state-property namespace for cocoa pod `age` (`0..=2`).
+pub const NS_POD_PROP: str = "dynamictrees_pod"
+/// Creative tab path (`dynamictrees:dynamictrees`).
+pub const TAB_PATH: str = "dynamictrees"
+
+/// Local screen ID for the native `ConfigScreen`.
+pub const CONFIG_SCREEN_ID: u16 = 0x4454u16
+/// Transient config key (never persisted to disk).
+pub const CFG_TRANSIENT_SCREEN: str = "dynamictrees.__active_screen"
+/// World save blob key (`"DTS1"`).
+pub const SAVE_KEY_WORLD: u64 = 0x4454_5331_0000_0001u64
+/// Maximum accepted world save blob size (8 MiB).
+pub const MAX_SAVE_BYTES: u64 = 8_388_608u64
+
+/// EventContext flag: acting player is sneaking.
+pub const EV_FLAG_SNEAKING: u32 = 1u32 << 0u32
+/// EventContext flag: interaction used the offhand.
+pub const EV_FLAG_OFFHAND: u32 = 1u32 << 1u32
+/// EventContext flag: acting player is in Creative mode.
+pub const EV_FLAG_CREATIVE: u32 = 1u32 << 2u32
+/// EventContext flag: passive/committed block removal.
+pub const EV_FLAG_COMMITTED: u32 = 1u32 << 3u32
+/// Vanilla player inventory offhand slot index.
+pub const PLAYER_OFFHAND_SLOT: u16 = 40u16
+
+/// Direction ordinal matching Minecraft `Direction.DOWN` (`0`).
+pub const DIR_DOWN: u8 = 0u8
+/// Direction ordinal matching Minecraft `Direction.UP` (`1`).
+pub const DIR_UP: u8 = 1u8
+/// Direction ordinal matching Minecraft `Direction.NORTH` (`2`, `-Z`).
+pub const DIR_NORTH: u8 = 2u8
+/// Direction ordinal matching Minecraft `Direction.SOUTH` (`3`, `+Z`).
+pub const DIR_SOUTH: u8 = 3u8
+/// Direction ordinal matching Minecraft `Direction.WEST` (`4`, `-X`).
+pub const DIR_WEST: u8 = 4u8
+/// Direction ordinal matching Minecraft `Direction.EAST` (`5`, `+X`).
+pub const DIR_EAST: u8 = 5u8
+/// Sentinel for "no direction".
+pub const DIR_NONE: u8 = 255u8
+
+/// Maximum basic branch radius (`8` = full 16x16 block).
+pub const MAX_RADIUS_BASIC: u8 = 8u8
+/// Maximum thick branch radius (`24` = full 3x3 block trunk).
+pub const MAX_RADIUS_THICK: u8 = 24u8
+/// Maximum branch radius that may be waterlogged.
+pub const MAX_RADIUS_WATERLOG: u8 = 7u8
+/// Maximum leaf hydration stored in `distance` (`1..=7`).
+pub const MAX_HYDRO: u8 = 7u8
+/// Maximum rooty soil fertility (`0..=15`).
+pub const MAX_FERTILITY: u8 = 15u8
+/// Voxels of wood in one full 16x16x16 log block.
+pub const VOXELS_PER_LOG: u64 = 4096u64
+
+/// Hard bound on branch nodes visited during a single network traversal.
+pub const MAX_NET_NODES: u64 = 2048u64
+/// Hard bound on leaf blocks gathered during a single tree felling.
+pub const MAX_FELL_LEAVES: u64 = 3072u64
+/// Hard bound on blocks packed into one falling tree visual snapshot.
+pub const MAX_FALLING_BLOCKS: u64 = 1024u64
+/// Hard bound on concurrent active falling trees on the server.
+pub const MAX_ACTIVE_FALLING: u64 = 32u64
+/// Hard bound on concurrent lingering growth effectors.
+pub const MAX_ACTIVE_EFFECTORS: u64 = 128u64
+/// Hard bound on tracked dropped seed item entities.
+pub const MAX_TRACKED_SEEDS: u64 = 512u64
+/// Hard bound on `JoCode` string length in bytes.
+pub const MAX_JOCODE_BYTES: u64 = 1024u64
+/// Creative-mode Woodland Staff raycast reach in blocks.
+pub const STAFF_REACH_DIST: f32 = 512.0f32
+
+/// `DendroPotion` variant index: Biochar Agent Base.
+pub const POTION_BIOCHAR: u8 = 0u8
+/// `DendroPotion` variant index: Depletion Agent.
+pub const POTION_DEPLETION: u8 = 1u8
+/// `DendroPotion` variant index: Mega Agent.
+pub const POTION_MEGA: u8 = 2u8
+/// `DendroPotion` variant index: Burgeoning Agent.
+pub const POTION_BURGEONING: u8 = 3u8
+/// `DendroPotion` variant index: Harvest Agent (inactive upstream).
+pub const POTION_HARVEST: u8 = 4u8
+/// Count of active `DendroPotion` variants shown in the creative tab.
+pub const POTION_ACTIVE_COUNT: u8 = 4u8
+
+/// Canonical `MCP1` key storing `DendroPotion` variant index (`u8`, 1 byte).
+pub const KEY_POTION_INDEX: str = "dynamictrees:potion_index"
+/// Canonical `MCP1` key storing `Staff` species ID (UTF-8 `ns:path`).
+pub const KEY_STAFF_SPECIES: str = "dynamictrees:species"
+/// Canonical `MCP1` key storing `Staff` or `Seed` `JoCode` (UTF-8).
+pub const KEY_JOCODE: str = "dynamictrees:code"
+/// Canonical `MCP1` key storing `Staff` roots `JoCode` (UTF-8).
+pub const KEY_ROOTS_JOCODE: str = "dynamictrees:roots_code"
+/// Canonical `MCP1` key storing `Staff` crystal RGB (`u32` LE).
+pub const KEY_STAFF_COLOR: str = "dynamictrees:color"
+/// Canonical `MCP1` key storing `Staff` handle RGB (`u32` LE).
+pub const KEY_STAFF_HANDLE: str = "dynamictrees:handle_color"
+/// Canonical `MCP1` key storing `Staff` read-only flag (`u8`, 0 or 1).
+pub const KEY_STAFF_READ_ONLY: str = "dynamictrees:read_only"
+/// Canonical `MCP1` key storing `Staff` remaining uses (`u32` LE).
+pub const KEY_STAFF_USES: str = "dynamictrees:uses"
+/// Canonical `MCP1` key storing `Staff` maximum uses (`u32` LE, `0` = unlimited/single-use).
+pub const KEY_STAFF_MAX_USES: str = "dynamictrees:max_uses"
+/// Canonical `MCP1` key storing `Seed` force-plant flag (`u8`).
+pub const KEY_SEED_FORCE_PLANT: str = "dynamictrees:force_plant"
+/// Canonical `MCP1` key storing `Seed` custom lifespan in ticks (`u32` LE).
+pub const KEY_SEED_LIFESPAN: str = "dynamictrees:lifespan"
+
+/// Default Woodland Staff handle RGB (`0x5B472F`).
+pub const STAFF_DEFAULT_HANDLE_RGB: u32 = 0x005B_472Fu32
+/// Default Woodland Staff crystal RGB (`0x00FFFF`).
+pub const STAFF_DEFAULT_CRYSTAL_RGB: u32 = 0x0000_FFFFu32
+
+/// Network channel name for server-to-client falling-tree & sync packets.
+pub const NET_CH_S2C: str = "dynamictrees:s2c"
+/// Network channel name for client-to-server config updates.
+pub const NET_CH_C2S: str = "dynamictrees:c2s"
+/// S2C packet tag: spawn/chunk of a falling tree snapshot.
+pub const PKT_S2C_FALL_SPAWN: u8 = 1u8
+/// S2C packet tag: falling tree motion update.
+pub const PKT_S2C_FALL_STATE: u8 = 2u8
+/// S2C packet tag: remove falling tree (with optional crash burst).
+pub const PKT_S2C_FALL_REMOVE: u8 = 3u8
+/// S2C packet tag: copy text to client clipboard (Woodland Staff).
+pub const PKT_S2C_CLIPBOARD: u8 = 4u8
+/// S2C packet tag: server config snapshot.
+pub const PKT_S2C_CONFIG: u8 = 5u8
+/// C2S packet tag: request server config change (requires `perm_level >= 2`).
+pub const PKT_C2S_CONFIG_SET: u8 = 1u8
+
+/// Maximum S2C packet buffer size (bytes).
+pub const NET_S2C_MAX_BYTES: u64 = 8192u64
+/// Maximum C2S packet buffer size (bytes).
+pub const NET_C2S_MAX_BYTES: u64 = 64u64
+
+/// Integer 3D block coordinate.
+@derive(Copy, Eq, Hash)
+pub struct Pos3 {
+    /// Block X coordinate.
+    pub x: i32
+    /// Block Y coordinate.
+    pub y: i32
+    /// Block Z coordinate.
+    pub z: i32
+}
+
+/// Dimension-qualified integer 3D block coordinate key.
+@derive(Copy, Eq, Hash)
+pub struct PosKey {
+    /// Dimension numeric ID.
+    pub dim: i32
+    /// Block X coordinate.
+    pub x: i32
+    /// Block Y coordinate.
+    pub y: i32
+    /// Block Z coordinate.
+    pub z: i32
+}
+
+/// Constructs a `Pos3`.
+@budget(max_heap_allocs: 0)
+pub fn pos3(x: i32, y: i32, z: i32) -> Pos3 {
+    Pos3 { x, y, z }
+}
+
+/// Constructs a `PosKey`.
+@budget(max_heap_allocs: 0)
+pub fn pos_key(dim: i32, x: i32, y: i32, z: i32) -> PosKey {
+    PosKey { dim, x, y, z }
+}
+
+/// Computes `xxh64("dynamictrees:<path>", 0)`.
+pub fn dt_hash(path: str) -> u64 {
+    content.id_hash(MOD_ID, path)
+}
+
+/// Computes `xxh64("minecraft:<path>", 0)`.
+pub fn mc_hash(path: str) -> u64 {
+    content.id_hash("minecraft", path)
+}
+
+/// Returns the X step for direction ordinal `0..=5`.
+@budget(max_heap_allocs: 0)
+pub fn dir_dx(d: u8) -> i32 {
+    if d == DIR_WEST { -1i32 } else if d == DIR_EAST { 1i32 } else { 0i32 }
+}
+
+/// Returns the Y step for direction ordinal `0..=5`.
+@budget(max_heap_allocs: 0)
+pub fn dir_dy(d: u8) -> i32 {
+    if d == DIR_DOWN { -1i32 } else if d == DIR_UP { 1i32 } else { 0i32 }
+}
+
+/// Returns the Z step for direction ordinal `0..=5`.
+@budget(max_heap_allocs: 0)
+pub fn dir_dz(d: u8) -> i32 {
+    if d == DIR_NORTH { -1i32 } else if d == DIR_SOUTH { 1i32 } else { 0i32 }
+}
+
+/// Returns the opposite direction ordinal for `0..=5`, or `DIR_NONE`.
+@budget(max_heap_allocs: 0)
+pub fn dir_opp(d: u8) -> u8 {
+    match d {
+        0u8 => DIR_UP,
+        1u8 => DIR_DOWN,
+        2u8 => DIR_SOUTH,
+        3u8 => DIR_NORTH,
+        4u8 => DIR_EAST,
+        5u8 => DIR_WEST,
+        _ => DIR_NONE,
+    }
+}
+
+/// Steps `p` one block along direction `d` (`0..=5`).
+@budget(max_heap_allocs: 0)
+pub fn pos_step(p: Pos3, d: u8) -> Pos3 {
+    Pos3 { x: p.x + dir_dx(d), y: p.y + dir_dy(d), z: p.z + dir_dz(d) }
+}
+
+/// Returns the lowercase property name for direction `0..=5`.
+@budget(max_heap_allocs: 0)
+pub fn dir_name(d: u8) -> str {
+    match d {
+        0u8 => "down",
+        1u8 => "up",
+        2u8 => "north",
+        3u8 => "south",
+        4u8 => "west",
+        5u8 => "east",
+        _ => "north",
+    }
+}
+
+/// Converts a Minecraft yaw in degrees into the nearest horizontal `DIR_*` (`N/S/W/E`).
+@budget(max_heap_allocs: 0)
+pub fn yaw_to_horiz_dir(yaw_deg: f32) -> u8 {
+    if !std.f32.is_finite(yaw_deg) {
+        return DIR_SOUTH
+    }
+    let idx_f: f32 = std.f32.floor(yaw_deg / 90.0f32 + 0.5f32)
+    let rem: i32 = idx_f.to_i32() & 3i32
+    match rem {
+        0i32 => DIR_SOUTH,
+        1i32 => DIR_WEST,
+        2i32 => DIR_NORTH,
+        _ => DIR_EAST,
+    }
+}
+
+/// Converts `turns` (`0..=3`, 90-degree clockwise steps from North) into a horizontal `DIR_*`.
+@budget(max_heap_allocs: 0)
+pub fn turns_to_dir(turns: i32) -> u8 {
+    match turns & 3i32 {
+        0i32 => DIR_NORTH,
+        1i32 => DIR_EAST,
+        2i32 => DIR_SOUTH,
+        _ => DIR_WEST,
+    }
+}
+
+/// Returns `(dx, dz)` offset for `SurroundDir` index `0..=7` (`n,ne,e,se,s,sw,w,nw`).
+@budget(max_heap_allocs: 0)
+pub fn surround_offset(idx: u8) -> (i32, i32) {
+    match idx {
+        0u8 => (0i32, -1i32),
+        1u8 => (1i32, -1i32),
+        2u8 => (1i32, 0i32),
+        3u8 => (1i32, 1i32),
+        4u8 => (0i32, 1i32),
+        5u8 => (-1i32, 1i32),
+        6u8 => (-1i32, 0i32),
+        _ => (-1i32, -1i32),
+    }
+}
+
+/// Returns the opposite `SurroundDir` index (`0..=7`).
+@budget(max_heap_allocs: 0)
+pub fn surround_opp(idx: u8) -> u8 {
+    (idx + 4u8) & 7u8
+}
+
+/// Returns the enum token for `SurroundDir` index `0..=7`.
+@budget(max_heap_allocs: 0)
+pub fn surround_name(idx: u8) -> str {
+    match idx {
+        0u8 => "n",
+        1u8 => "ne",
+        2u8 => "e",
+        3u8 => "se",
+        4u8 => "s",
+        5u8 => "sw",
+        6u8 => "w",
+        _ => "nw",
+    }
+}
+
+/// Parses a `SurroundDir` enum token into `0..=7`.
+@budget(max_heap_allocs: 0)
+pub fn surround_from_name(s: str) -> u8 {
+    if s == "n" { 0u8 }
+    else if s == "ne" { 1u8 }
+    else if s == "e" { 2u8 }
+    else if s == "se" { 3u8 }
+    else if s == "s" { 4u8 }
+    else if s == "sw" { 5u8 }
+    else if s == "w" { 6u8 }
+    else { 7u8 }
+}
+
+/// Returns the 24-bit RGB tint color for a `DendroPotion` variant (`0..=4`).
+@budget(max_heap_allocs: 0)
+pub fn potion_rgb(idx: u8) -> u32 {
+    match idx {
+        0u8 => 0x0027_231Cu32,
+        1u8 => 0x0076_BE6Du32,
+        2u8 => 0x00E3_901Du32,
+        3u8 => 0x00A9_BEBEu32,
+        _ => 0x00E7_C164u32,
+    }
+}
+
+/// Returns the English display name for a `DendroPotion` variant (`0..=4`).
+@budget(max_heap_allocs: 0)
+pub fn potion_display_name(idx: u8) -> str {
+    match idx {
+        0u8 => "Biochar Agent Base",
+        1u8 => "Depletion Agent",
+        2u8 => "Mega Agent",
+        3u8 => "Burgeoning Agent",
+        _ => "Harvest Agent",
+    }
+}
+
+/// Returns the English tooltip description for a `DendroPotion` variant (`0..=4`).
+@budget(max_heap_allocs: 0)
+pub fn potion_description(idx: u8) -> str {
+    match idx {
+        0u8 => "Base tree potion for brewing",
+        1u8 => "Destroys tree soil fertility",
+        2u8 => "Allows a tree to become mega size",
+        3u8 => "Quickly grow a tree",
+        _ => "Increase a tree's drops",
+    }
+}
+
+/// Fast deterministic SplitMix64 PRNG (zero allocation, wrapping math).
+@derive(Copy, Eq)
+pub struct Rng {
+    /// Internal 64-bit state.
+    pub state: u64
+}
+
+/// Creates a seeded `Rng` (never stuck at zero).
+@budget(max_heap_allocs: 0)
+@overflow(wrap)
+pub fn rng_new(seed: u64) -> Rng {
+    Rng { state: seed ^ 0x9E37_79B9_7F4A_7C15u64 }
+}
+
+/// Mixes a 64-bit integer with SplitMix64 finalizer.
+@budget(max_heap_allocs: 0)
+@overflow(wrap)
+pub fn mix64(x: u64) -> u64 {
+    let z: u64 = (x ^ (x >> 30u64)) * 0xBF58_476D_1CE4_E5B9u64
+    let z2: u64 = (z ^ (z >> 27u64)) * 0x94D0_49BB_1331_11EBu64
+    z2 ^ (z2 >> 31u64)
+}
+
+/// Advances `r` and returns the next pseudo-random `u64`.
+@budget(max_heap_allocs: 0)
+@overflow(wrap)
+pub fn rng_next_u64(mut r: Rng) -> u64 {
+    r.state = r.state + 0x9E37_79B9_7F4A_7C15u64
+    mix64(r.state)
+}
+
+/// Returns a uniform integer in `0..bound` (`0` when `bound == 0`).
+@budget(max_heap_allocs: 0)
+pub fn rng_next_u32(mut r: Rng, bound: u32) -> u32 {
+    if bound <= 1u32 {
+        return 0u32
+    }
+    let v: u64 = rng_next_u64(mut r)
+    ((v >> 16u64) % bound.to_u64()).to_u32()
+}
+
+/// Returns a pseudo-random `f32` in `[0.0, 1.0)`.
+@budget(max_heap_allocs: 0)
+pub fn rng_next_f32(mut r: Rng) -> f32 {
+    let bits: u32 = (rng_next_u64(mut r) >> 40u64).to_u32()
+    bits.to_f32() / 16_777_216.0f32
+}
+
+/// Deterministic coordinate hash matching upstream `CoordUtils.coordHashCode` (with `coord_xor`).
+@budget(max_heap_allocs: 0)
+@overflow(wrap)
+pub fn coord_hash(x: i32, y: i32, z: i32, coord_xor: i32) -> u64 {
+    let hx: u64 = (x ^ coord_xor).to_u32().to_u64() * 0x9E37_79B1_85EB_CA87u64
+    let hy: u64 = (y ^ coord_xor).to_u32().to_u64() * 0xC2B2_AE3D_27D4_EB4Fu64
+    let hz: u64 = (z ^ coord_xor).to_u32().to_u64() * 0x1656_67B1_9E37_79F9u64
+    mix64(hx ^ hy ^ hz)
+}
+
+/// Packs `(dim, cx, cz)` into a single 64-bit hash key for chunk-gen deduplication.
+@budget(max_heap_allocs: 0)
+@overflow(wrap)
+pub fn chunk_key(dim: i32, cx: i32, cz: i32) -> u64 {
+    let d: u64 = (dim.to_u32() & 0xFFu32).to_u64()
+    let x: u64 = (cx.to_u32() & 0x0FFF_FFFFu32).to_u64()
+    let z: u64 = (cz.to_u32() & 0x0FFF_FFFFu32).to_u64()
+    (d << 56u64) | (x << 28u64) | z
+}
+
+/// Clamps an `f32` to `[lo, hi]`, returning `lo` on `NaN`.
+@budget(max_heap_allocs: 0)
+pub fn clamp_f32(v: f32, lo: f32, hi: f32) -> f32 {
+    if !std.f32.is_finite(v) {
+        return lo
+    }
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+/// Clamps an `f64` to `[lo, hi]`, returning `lo` on `NaN`.
+@budget(max_heap_allocs: 0)
+pub fn clamp_f64(v: f64, lo: f64, hi: f64) -> f64 {
+    if !std.f64.is_finite(v) {
+        return lo
+    }
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+/// Clamps an `i32` to `[lo, hi]`.
+@budget(max_heap_allocs: 0)
+pub fn clamp_i32(v: i32, lo: i32, hi: i32) -> i32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+/// Floors an `f64` into an `i32`.
+@budget(max_heap_allocs: 0)
+pub fn floor_i32(v: f64) -> i32 {
+    if !std.f64.is_finite(v) {
+        return 0i32
+    }
+    std.f64.floor(v).to_i32()
+}

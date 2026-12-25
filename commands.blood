@@ -1,0 +1,322 @@
+namespace dynamictrees
+
+// Parser and permission table for all 12 upstream `/dt` (`/dynamictrees`)
+// subcommands plus the `/dtconfig` client command.
+
+/// Parsed `/dt` (`/dynamictrees`) server command.
+pub enum DtCommand {
+    /// Not a Dynamic Trees command.
+    NotOurs
+    /// Syntax error with a short human message.
+    BadSyntax { pub msg: str }
+    /// `/dt gettree <pos> [code_raw]`
+    GetTree { pub pos: Pos3, pub raw: bool }
+    /// `/dt getroots <pos> [code_raw]`
+    GetRoots { pub pos: Pos3, pub raw: bool }
+    /// `/dt growpulse <pos> [number]`
+    GrowPulse { pub pos: Pos3, pub count: i32 }
+    /// `/dt killtree <pos>`
+    KillTree { pub pos: Pos3 }
+    /// `/dt fertility <pos>` (read)
+    GetFertility { pub pos: Pos3 }
+    /// `/dt fertility <pos> <0..15>` (write, op)
+    SetFertility { pub pos: Pos3, pub value: u8 }
+    /// `/dt settree <pos> <species> [jo_code] [turns] [fertility] [roots_jo_code]`
+    SetTree { pub pos: Pos3, pub species: u8, pub code: str, pub turns: i32, pub fertility: u8, pub roots_code: str }
+    /// `/dt rotatejocode <jo_code> <turns>`
+    RotateJoCode { pub code: str, pub turns: i32 }
+    /// `/dt createstaff <pos> <species> [jo_code] [color] [readOnly] [maxUses]`
+    CreateStaff { pub pos: Pos3, pub species: u8, pub code: str, pub color: u32, pub read_only: bool, pub max_uses: u32 }
+    /// `/dt setcoordxor <xor>`
+    SetCoordXor { pub xor_val: i32 }
+    /// `/dt clearorphaned <pos> [radius]`
+    ClearOrphaned { pub pos: Pos3, pub radius: i32 }
+    /// `/dt purgetrees <pos> [radius]`
+    PurgeTrees { pub pos: Pos3, pub radius: i32 }
+    /// `/dt registry [name]`
+    Registry { pub name: str }
+}
+
+/// Returns the minimum operator permission level (`0` or `2`) required for `cmd`.
+pub fn dt_command_perm(cmd: DtCommand) -> u8 {
+    match cmd {
+        .NotOurs => 0u8,
+        .BadSyntax { .. } => 0u8,
+        .GetTree { .. } => 0u8,
+        .GetRoots { .. } => 0u8,
+        .GetFertility { .. } => 0u8,
+        .RotateJoCode { .. } => 0u8,
+        .Registry { .. } => 0u8,
+        _ => 2u8,
+    }
+}
+
+priv fn split_cmd_tokens(text: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    let n: u64 = text.len()
+    let i: u64 = 0u64
+    while i < n {
+        while i < n && (text.byte(i) == ' ' || text.byte(i) == '\t') {
+            i += 1u64
+        }
+        if i >= n {
+            break
+        }
+        if text.byte(i) == '"' {
+            i += 1u64
+            let start: u64 = i
+            while i < n && text.byte(i) != '"' {
+                i += 1u64
+            }
+            out.push(text[start..i].clone())
+            if i < n && text.byte(i) == '"' {
+                i += 1u64
+            }
+        } else {
+            let start: u64 = i
+            while i < n && text.byte(i) != ' ' && text.byte(i) != '\t' {
+                i += 1u64
+            }
+            out.push(text[start..i].clone())
+        }
+    }
+    move out
+}
+
+priv fn parse_coord(tok: str, origin: i32) -> Option<i32> {
+    if tok.is_empty() {
+        return .None
+    }
+    if tok.byte(0u64) == '~' {
+        if tok.len() == 1u64 {
+            return .Some(origin)
+        }
+        let rest: str = tok[1u64..tok.len()].clone()
+        let d: i64 = std.num.parse_i64(rest) ?? 9_999_999_999i64
+        if d == 9_999_999_999i64 { return .None }
+        let sum: i64 = origin.to_i64() + d
+        if sum < -30_000_000i64 || sum > 30_000_000i64 { return .None }
+        return .Some(sum.to_i32())
+    }
+    let v: i64 = std.num.parse_i64(tok) ?? 9_999_999_999i64
+    if v == 9_999_999_999i64 || v < -30_000_000i64 || v > 30_000_000i64 {
+        return .None
+    }
+    .Some(v.to_i32())
+}
+
+priv fn parse_pos3(toks: [str], start: u64, origin: Pos3) -> Option<Pos3> {
+    if start + 3u64 > toks.len() {
+        return .None
+    }
+    let .Some(x) = parse_coord(toks[start], origin.x) else { return .None }
+    let .Some(y) = parse_coord(toks[start + 1u64], origin.y) else { return .None }
+    let .Some(z) = parse_coord(toks[start + 2u64], origin.z) else { return .None }
+    .Some(pos3(x, y, z))
+}
+
+/// Parses a 6-digit hex RGB token (`"00FFFF"`, `"#00FFFF"`, or `"0x00FFFF"`).
+pub fn parse_hex_rgb(tok: str) -> Option<u32> {
+    let s: str = if tok.starts_with("0x") || tok.starts_with("0X") {
+        tok[2u64..tok.len()].clone()
+    } else if tok.starts_with("#") {
+        tok[1u64..tok.len()].clone()
+    } else {
+        tok.clone()
+    }
+    if s.is_empty() || s.len() > 8u64 {
+        return .None
+    }
+    let acc: u32 = 0u32
+    let i: u64 = 0u64
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        let d: u32 = if b >= '0' && b <= '9' {
+            (b - '0').to_u32()
+        } else if b >= 'a' && b <= 'f' {
+            10u32 + (b - 'a').to_u32()
+        } else if b >= 'A' && b <= 'F' {
+            10u32 + (b - 'A').to_u32()
+        } else {
+            return .None
+        }
+        acc = (acc << 4u32) | d
+        i += 1u64
+    }
+    .Some(acc & 0x00FF_FFFFu32)
+}
+
+/// Parses raw command text (with or without leading `/`) into a `DtCommand`.
+pub fn parse_dt_command(raw_text: str, origin: Pos3) -> DtCommand {
+    let t: str = raw_text.trim()
+    let body: str = if t.starts_with("/") { t[1u64..t.len()].clone() } else { t.clone() }
+    let toks: Vec<str> = split_cmd_tokens(body)
+    if toks.is_empty() {
+        return .NotOurs
+    }
+    let root: str = toks[0u64].clone()
+    if root != "dt" && root != "dynamictrees" {
+        return .NotOurs
+    }
+    if toks.len() < 2u64 {
+        return .BadSyntax { msg: "Usage: /dt <gettree|getroots|growpulse|killtree|fertility|settree|rotatejocode|createstaff|setcoordxor|clearorphaned|purgetrees|registry>".clone() }
+    }
+    let sub: str = toks[1u64].clone()
+    let tv: [str] = toks.view_of()
+
+    if sub == "gettree" {
+        let .Some(p) = parse_pos3(tv, 2u64, origin) else { return .BadSyntax { msg: "Usage: /dt gettree <x> <y> <z> [raw]".clone() } }
+        let raw: bool = toks.len() >= 6u64 && toks[5u64] == "true"
+        return .GetTree { pos: p, raw }
+    }
+    if sub == "getroots" {
+        let .Some(p) = parse_pos3(tv, 2u64, origin) else { return .BadSyntax { msg: "Usage: /dt getroots <x> <y> <z> [raw]".clone() } }
+        let raw: bool = toks.len() >= 6u64 && toks[5u64] == "true"
+        return .GetRoots { pos: p, raw }
+    }
+    if sub == "growpulse" {
+        let .Some(p) = parse_pos3(tv, 2u64, origin) else { return .BadSyntax { msg: "Usage: /dt growpulse <x> <y> <z> [count]".clone() } }
+        let cnt: i32 = if toks.len() >= 6u64 {
+            let v: i64 = std.num.parse_i64(toks[5u64]) ?? 1i64
+            clamp_i32(if v < 1i64 { 1i32 } else if v > 512i64 { 512i32 } else { v.to_i32() }, 1i32, 512i32)
+        } else {
+            1i32
+        }
+        return .GrowPulse { pos: p, count: cnt }
+    }
+    if sub == "killtree" {
+        let .Some(p) = parse_pos3(tv, 2u64, origin) else { return .BadSyntax { msg: "Usage: /dt killtree <x> <y> <z>".clone() } }
+        return .KillTree { pos: p }
+    }
+    if sub == "fertility" {
+        let .Some(p) = parse_pos3(tv, 2u64, origin) else { return .BadSyntax { msg: "Usage: /dt fertility <x> <y> <z> [0..15]".clone() } }
+        if toks.len() >= 6u64 {
+            let v: i64 = std.num.parse_i64(toks[5u64]) ?? -1i64
+            if v < 0i64 || v > 15i64 {
+                return .BadSyntax { msg: "Fertility must be between 0 and 15.".clone() }
+            }
+            return .SetFertility { pos: p, value: v.to_u8() }
+        }
+        return .GetFertility { pos: p }
+    }
+    if sub == "settree" {
+        let .Some(p) = parse_pos3(tv, 2u64, origin) else { return .BadSyntax { msg: "Usage: /dt settree <x> <y> <z> <species> [jo_code] [turns] [fertility] [roots_jo_code]".clone() } }
+        if toks.len() < 6u64 {
+            return .BadSyntax { msg: "Missing species argument.".clone() }
+        }
+        let sp: u8 = species_from_id(toks[5u64])
+        if sp == IDX_NONE {
+            return .BadSyntax { msg: "Unknown species ${toks[5u64]}." }
+        }
+        let code: str = if toks.len() >= 7u64 { toks[6u64].clone() } else { JC_DEFAULT.clone() }
+        if code.len() > MAX_JOCODE_BYTES {
+            return .BadSyntax { msg: "JoCode exceeds maximum length.".clone() }
+        }
+        let turns: i32 = if toks.len() >= 8u64 {
+            let v: i64 = std.num.parse_i64(toks[7u64]) ?? 0i64
+            (v & 3i64).to_i32()
+        } else { 0i32 }
+        let fert: u8 = if toks.len() >= 9u64 {
+            let v: i64 = std.num.parse_i64(toks[8u64]) ?? 0i64
+            if v < 0i64 { 0u8 } else if v > 15i64 { 15u8 } else { v.to_u8() }
+        } else { 0u8 }
+        let rcode: str = if toks.len() >= 10u64 { toks[9u64].clone() } else { "".clone() }
+        return .SetTree { pos: p, species: sp, code: move code, turns, fertility: fert, roots_code: move rcode }
+    }
+    if sub == "rotatejocode" {
+        if toks.len() < 4u64 {
+            return .BadSyntax { msg: "Usage: /dt rotatejocode <jo_code> <turns>".clone() }
+        }
+        let v: i64 = std.num.parse_i64(toks[3u64]) ?? 0i64
+        return .RotateJoCode { code: toks[2u64].clone(), turns: (v & 3i64).to_i32() }
+    }
+    if sub == "createstaff" {
+        let .Some(p) = parse_pos3(tv, 2u64, origin) else { return .BadSyntax { msg: "Usage: /dt createstaff <x> <y> <z> <species> [jo_code] [color] [readOnly] [maxUses]".clone() } }
+        if toks.len() < 6u64 {
+            return .BadSyntax { msg: "Missing species argument.".clone() }
+        }
+        let sp: u8 = species_from_id(toks[5u64])
+        if sp == IDX_NONE {
+            return .BadSyntax { msg: "Unknown species ${toks[5u64]}." }
+        }
+        let code: str = if toks.len() >= 7u64 { toks[6u64].clone() } else { JC_DEFAULT.clone() }
+        let col: u32 = if toks.len() >= 8u64 { parse_hex_rgb(toks[7u64]) ?? STAFF_DEFAULT_CRYSTAL_RGB } else { STAFF_DEFAULT_CRYSTAL_RGB }
+        let ro: bool = toks.len() >= 9u64 && toks[8u64] == "true"
+        let mu: u32 = if toks.len() >= 10u64 {
+            let v: i64 = std.num.parse_i64(toks[9u64]) ?? 64i64
+            if v < 0i64 { 0u32 } else if v > 65535i64 { 65535u32 } else { v.to_u32() }
+        } else { 64u32 }
+        return .CreateStaff { pos: p, species: sp, code: move code, color: col, read_only: ro, max_uses: mu }
+    }
+    if sub == "setcoordxor" {
+        if toks.len() < 3u64 {
+            return .BadSyntax { msg: "Usage: /dt setcoordxor <int>".clone() }
+        }
+        let v: i64 = std.num.parse_i64(toks[2u64]) ?? 0i64
+        let xi: i32 = if v < -2_147_483_648i64 { 0i32 } else if v > 2_147_483_647i64 { 0i32 } else { v.to_i32() }
+        return .SetCoordXor { xor_val: xi }
+    }
+    if sub == "clearorphaned" || sub == "purgetrees" {
+        let .Some(p) = parse_pos3(tv, 2u64, origin) else { return .BadSyntax { msg: "Usage: /dt ${sub} <x> <y> <z> [radius 0..4]" } }
+        let rad: i32 = if toks.len() >= 6u64 {
+            let v: i64 = std.num.parse_i64(toks[5u64]) ?? 0i64
+            if v < 0i64 { 0i32 } else if v > 4i64 { 4i32 } else { v.to_i32() }
+        } else { 0i32 }
+        return if sub == "clearorphaned" { .ClearOrphaned { pos: p, radius: rad } } else { .PurgeTrees { pos: p, radius: rad } }
+    }
+    if sub == "registry" {
+        let nm: str = if toks.len() >= 3u64 { toks[2u64].clone() } else { "".clone() }
+        return .Registry { name: move nm }
+    }
+    .BadSyntax { msg: "Unknown /dt subcommand: ${sub}" }
+}
+
+/// Formats the `/dt registry [name]` summary string.
+pub fn format_registry_list(name: str) -> str {
+    if name == "species" {
+        let s: str = "Species (22): ".clone()
+        let i: u8 = 0u8
+        while i < SPECIES_COUNT {
+            if i > 0u8 { s.push(", ") }
+            s.push(species_name(i))
+            i += 1u8
+        }
+        return move s
+    }
+    if name == "families" {
+        let s: str = "Families (11): ".clone()
+        let i: u8 = 0u8
+        while i < FAMILY_COUNT {
+            if i > 0u8 { s.push(", ") }
+            s.push(family_name(i))
+            i += 1u8
+        }
+        return move s
+    }
+    if name == "leaves_properties" {
+        let s: str = "LeavesProperties (16): ".clone()
+        let i: u8 = 0u8
+        while i < LEAVES_COUNT {
+            if i > 0u8 { s.push(", ") }
+            s.push(leaves_block_path(i))
+            i += 1u8
+        }
+        return move s
+    }
+    if name == "soil_properties" {
+        return "SoilProperties (33: 30 rooty blocks + farmland, powder_snow, snow_block -> dirt)".clone()
+    }
+    if name == "cell_kits" {
+        return "CellKits (8): deciduous, conifer, acacia, dark_oak, bare, palm, nether_fungus, azalea".clone()
+    }
+    if name == "growth_logic_kits" {
+        return "GrowthLogicKits (7): default, azalea, conifer, dark_oak, jungle, mangrove_roots, nether_fungus".clone()
+    }
+    if name == "fruits" {
+        return "Fruits (1): dynamictrees:apple".clone()
+    }
+    if name == "pods" {
+        return "Pods (1): dynamictrees:cocoa".clone()
+    }
+    "Registries: species (22), families (11), leaves_properties (16), soil_properties (33), cell_kits (8), growth_logic_kits (7), fruits (1), pods (1)".clone()
+}

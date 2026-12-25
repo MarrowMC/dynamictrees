@@ -1,0 +1,378 @@
+namespace dynamictrees
+
+// Unit, property, `@budget(max_heap_allocs: 0)`, conservation, and `SimHost`
+// integration tests for Dynamic Trees.
+
+@budget(max_heap_allocs: 0)
+priv fn hot_path_zero_alloc_probe() -> u64 {
+    let v: NetVolume = net_volume_zero()
+    net_volume_add(mut v, 8u8, VOL_NORMAL)
+    net_volume_add(mut v, 4u8, VOL_NORMAL)
+    net_volume_add(mut v, 6u8, VOL_STRIPPED)
+    let sc: NetVolume = net_volume_scale(v, 1.5f64)
+    let (lg, st): (u32, u32) = voxels_to_logs_and_sticks(sc.slots[VOL_NORMAL], true)
+    let inc: [u8; 6] = [0u8, 0u8, 5u8, 0u8, 0u8, 0u8]
+    let h: u8 = cell_solve(CK_DECIDUOUS, inc)
+    let cv: u8 = cluster_voxel(CK_DARK_OAK, 1i32, 0i32, 1i32)
+    let sp: SpeciesSpec = species_spec(SP_SPRUCE)
+    let sig: GrowSignal = grow_signal_new(SP_SPRUCE, 16.0f32, DIR_UP)
+    let _ = grow_signal_step(mut sig)
+    let probs: [i32; 6] = [0i32, 2i32, 1i32, 1i32, 1i32, 1i32]
+    apply_growth_logic_probs(sp, sig, pos3(0i32, 67i32, 0i32), pos3(0i32, 64i32, 0i32), 0i32, mut probs)
+    let rng: Rng = rng_new(42u64)
+    let d: u8 = select_dir_weighted(probs, mut rng)
+    let discs: [PoissonDisc; 16] = [PoissonDisc { x: 0i32, z: 0i32, radius: 4u8 }; 16]
+    let pn: u64 = poisson_discs_for_chunk(12345u64, 0i32, 0i32, mut discs)
+    let _q: [f32; 4] = fall_quat(DIR_EAST, 45.0f32)
+    let (_rx, _ry, _rz) = fall_rotate_vec(DIR_EAST, 45.0f32, 0.0f64, 4.0f64, 0.0f64)
+    lg.to_u64() + st.to_u64() + h.to_u64() + cv.to_u64() + d.to_u64() + pn
+}
+
+test "hot-path simulation primitives run with zero heap allocations" {
+    let acc: u64 = hot_path_zero_alloc_probe()
+    assert acc > 0u64
+}
+
+test "catalog counts and MCNT content registration match exact upstream 1.8.0" {
+    assert FAMILY_COUNT == 11u8
+    assert LEAVES_COUNT == 16u8
+    assert LEAVES_BLOCK_COUNT == 15u8
+    assert SPECIES_COUNT == 22u8
+    assert SAPLING_COUNT == 20u8
+    assert SEED_COUNT == 18u8
+    assert SOIL_COUNT == 30u8
+
+    // Substitute soils map to rooty_dirt.
+    let (fm_i, fm_m) = vanilla_soil_lookup("minecraft:farmland")
+    assert fm_i == SOIL_IDX_DIRT && fm_m == SOIL_DIRT
+    let (sn_i, sn_m) = vanilla_soil_lookup("minecraft:snow_block")
+    assert sn_i == SOIL_IDX_DIRT && sn_m == SOIL_SNOW
+    let (ps_i, ps_m) = vanilla_soil_lookup("minecraft:powder_snow")
+    assert ps_i == SOIL_IDX_DIRT && ps_m == SOIL_SNOW
+
+    // Build and verify MCNT pack.
+    let b: content.ContentPackBuilder = content.ContentPackBuilder.new()
+    register_content(mut b)
+    let raw: Vec<u8> = content.ContentPackBuilder.finish(move b)
+    assert raw.len() > 1024u64
+    let .Ok(view) = content.ContentPackView.open(raw.view_of()) else {
+        assert false
+        return
+    }
+    assert view.count(content.TBL_BLOCK) == 98u32
+    assert view.count(content.TBL_ITEM) == 33u32
+    assert view.count(content.TBL_CREATIVE_TAB) == 1u32
+    assert view.count(content.TBL_ENTITY) == 2u32
+    assert view.count(content.TBL_SOUND) == 11u32
+}
+
+test "NetVolume exact log and stick conservation math" {
+    // 1 full r=8 branch = 8*8*64 = 4096 voxels = 1 log, 0 sticks.
+    assert branch_voxels(8u8) == 4096u64
+    let (l1, s1) = voxels_to_logs_and_sticks(4096u64, true)
+    assert l1 == 1u32 && s1 == 0u32
+
+    // r=4 branch = 1024 voxels = 0 logs, 2 sticks (8 * 1024 / 4096 = 2).
+    assert branch_voxels(4u8) == 1024u64
+    let (l2, s2) = voxels_to_logs_and_sticks(1024u64, true)
+    assert l2 == 0u32 && s2 == 2u32
+    let (l2n, s2n) = voxels_to_logs_and_sticks(1024u64, false)
+    assert l2n == 0u32 && s2n == 0u32
+
+    // r=24 thick trunk = 24*24*64 = 36864 voxels = 9 logs (exact 3x3!).
+    assert branch_voxels(24u8) == 36_864u64
+    let (l3, s3) = voxels_to_logs_and_sticks(36_864u64, true)
+    assert l3 == 9u32 && s3 == 0u32
+
+    // Randomized conservation: logs*4096 + sticks*512 <= voxels < logs*4096 + (sticks+1)*512.
+    let rng: Rng = rng_new(0xBEEF_CAFEu64)
+    let i: u32 = 0u32
+    while i < 200u32 {
+        let v: u64 = rng_next_u32(mut rng, 500_000u32).to_u64()
+        let (lg, st) = voxels_to_logs_and_sticks(v, true)
+        let lo: u64 = lg.to_u64() * 4096u64 + st.to_u64() * 512u64
+        assert lo <= v && v < lo + 512u64
+        assert st < 8u32
+        i += 1u32
+    }
+
+    // Axe damage modes.
+    assert axe_total_damage(AXE_DMG_VANILLA, 8u8, 40_960u64) == 1u32
+    assert axe_total_damage(AXE_DMG_THICKNESS, 6u8, 40_960u64) == 6u32
+    assert axe_total_damage(AXE_DMG_VOLUME, 6u8, 40_960u64) == 10u32
+}
+
+test "branch 6-way sleeve connection rule has zero gap and zero Z-fight" {
+    let ra: u8 = 1u8
+    while ra <= 8u8 {
+        let rb: u8 = 1u8
+        while rb <= 8u8 {
+            let d: u8 = 0u8
+            while d < 6u8 {
+                let a_draws: bool = branch_conn_should_draw(ra, rb, d)
+                let b_draws: bool = branch_conn_should_draw(rb, ra, dir_opp(d))
+                if ra == 8u8 && rb == 8u8 {
+                    assert !a_draws && !b_draws
+                } else {
+                    // Exactly one side draws the sleeve!
+                    assert a_draws != b_draws
+                    if ra < rb { assert a_draws }
+                    if rb < ra { assert b_draws }
+                }
+                d += 1u8
+            }
+            rb += 1u8
+        }
+        ra += 1u8
+    }
+}
+
+test "CellKits hydration solver and LeafClusters match upstream" {
+    // Deciduous: adjacent to r=1 twig (5) -> 4; two 4s -> 3; one 4 -> 1; none -> 0.
+    assert cell_solve(CK_DECIDUOUS, [0u8, 0u8, 5u8, 0u8, 0u8, 0u8]) == 4u8
+    assert cell_solve(CK_DECIDUOUS, [0u8, 0u8, 4u8, 4u8, 0u8, 0u8]) == 3u8
+    assert cell_solve(CK_DECIDUOUS, [0u8, 0u8, 4u8, 0u8, 0u8, 0u8]) == 1u8
+    assert cell_solve(CK_DECIDUOUS, [0u8; 6]) == 0u8
+    // Nether fungus: r=3 twig emits 8 -> 7; droopy hydro 4 only emits DOWN.
+    assert cell_branch_value_from_side(CK_NETHER_FUNGUS, 3u8, 0u8, DIR_NORTH) == 8u8
+    assert cell_solve(CK_NETHER_FUNGUS, [0u8, 8u8, 0u8, 0u8, 0u8, 0u8]) == 7u8
+    assert cell_leaf_value_from_side(CK_NETHER_FUNGUS, 4u8, DIR_DOWN) == 4u8
+    assert cell_leaf_value_from_side(CK_NETHER_FUNGUS, 4u8, DIR_NORTH) == 0u8
+    // Acacia: never emits DOWN.
+    assert cell_branch_value_from_side(CK_ACACIA, 1u8, 0u8, DIR_DOWN) == 0u8
+    assert cell_branch_value_from_side(CK_ACACIA, 1u8, 0u8, DIR_UP) == 3u8
+    assert cell_branch_value_from_side(CK_ACACIA, 1u8, 0u8, DIR_EAST) == 5u8
+    // Bare: always 0.
+    assert cell_solve(CK_BARE, [5u8; 6]) == 0u8
+    // LeafClusters spot checks.
+    assert cluster_voxel(CK_DECIDUOUS, 0i32, 0i32, 0i32) == 0u8
+    assert cluster_voxel(CK_DECIDUOUS, 1i32, 0i32, 0i32) == 4u8
+    assert cluster_voxel(CK_DECIDUOUS, 1i32, 0i32, 1i32) == 3u8
+    assert cluster_voxel(CK_DECIDUOUS, 0i32, 2i32, 0i32) == 1u8
+    assert cluster_voxel(CK_NETHER_FUNGUS, 1i32, -4i32, 1i32) == 1u8
+    assert cluster_voxel(CK_NETHER_FUNGUS, 0i32, -4i32, 1i32) == 0u8
+}
+
+test "JoCode encode/decode round-trip, 4-turn rotation identity, and all 22 upstream tables" {
+    let sample: str = "JJJ0JR7Jxx+nXv"
+    let dec: Vec<u8> = jocode_decode(sample)
+    assert dec.len() == sample.len() * 2u64
+    assert jocode_encode(dec.view_of()) == sample
+
+    // Rotating 4 times by 90 deg returns the exact original code; 2x180 returns original.
+    let r1: str = jocode_rotate_turns(sample, 1i32)
+    let r2: str = jocode_rotate_turns(r1, 1i32)
+    let r3: str = jocode_rotate_turns(r2, 1i32)
+    let r4: str = jocode_rotate_turns(r3, 1i32)
+    assert r4 == sample
+    assert r2 == jocode_rotate_turns(sample, 2i32)
+
+    // Odd instruction count pads with RETURN (7).
+    let odd: [u8; 3] = [DIR_UP, DIR_UP, DIR_UP]
+    assert jocode_encode(odd) == "JP"
+
+    // Every one of the 22 species has valid upstream JoCodes; mangrove also has roots JoCodes.
+    let rng: Rng = rng_new(99u64)
+    let sp: u8 = 0u8
+    while sp < SPECIES_COUNT {
+        let jc: str = jocode_pick(sp, 5u8, false, mut rng)
+        assert !jc.is_empty()
+        let d: Vec<u8> = jocode_decode(jc)
+        assert !d.is_empty()
+        assert jocode_encode(d.view_of()) == jc
+        sp += 1u8
+    }
+    let mroot: str = jocode_pick(SP_MANGROVE, 6u8, true, mut rng)
+    assert !mroot.is_empty()
+}
+
+test "PoissonDisc is deterministic and enforces min-distance across chunk boundaries" {
+    let seed: u64 = 0x1234_5678_9ABC_DEF0u64
+    let all: Vec<PoissonDisc> = Vec.new<PoissonDisc>()
+    let buf: [PoissonDisc; 16] = [PoissonDisc { x: 0i32, z: 0i32, radius: 4u8 }; 16]
+    let cz: i32 = -2i32
+    while cz <= 2i32 {
+        let cx: i32 = -2i32
+        while cx <= 2i32 {
+            let n: u64 = poisson_discs_for_chunk(seed, cx, cz, mut buf)
+            // Re-querying gives identical output.
+            let buf2: [PoissonDisc; 16] = [PoissonDisc { x: 0i32, z: 0i32, radius: 4u8 }; 16]
+            let n2: u64 = poisson_discs_for_chunk(seed, cx, cz, mut buf2)
+            assert n == n2
+            let i: u64 = 0u64
+            while i < n {
+                assert buf[i] == buf2[i]
+                assert buf[i].x >= cx * 16i32 && buf[i].x < cx * 16i32 + 16i32
+                assert buf[i].z >= cz * 16i32 && buf[i].z < cz * 16i32 + 16i32
+                assert buf[i].radius >= 2u8 && buf[i].radius <= 8u8
+                all.push(buf[i])
+                i += 1u64
+            }
+            cx += 1i32
+        }
+        cz += 1i32
+    }
+    // Across 25 chunks we should get plenty of discs and ZERO overlaps anywhere!
+    assert all.len() >= 25u64
+    let i: u64 = 0u64
+    while i < all.len() {
+        let j: u64 = i + 1u64
+        while j < all.len() {
+            let dx: i64 = (all[i].x - all[j].x).to_i64()
+            let dz: i64 = (all[i].z - all[j].z).to_i64()
+            let mr: i64 = (all[i].radius.to_i32() + all[j].radius.to_i32()).to_i64()
+            assert dx * dx + dz * dz >= mr * mr
+            j += 1u64
+        }
+        i += 1u64
+    }
+}
+
+test "fall_rotate_vec tilts +Y toward all 4 cardinal directions" {
+    let (ex, ey, ez) = fall_rotate_vec(DIR_EAST, 90.0f32, 0.0f64, 5.0f64, 0.0f64)
+    assert ex > 4.99f64 && ey > -0.01f64 && ey < 0.01f64 && ez > -0.01f64 && ez < 0.01f64
+    let (wx, _wy, _wz) = fall_rotate_vec(DIR_WEST, 90.0f32, 0.0f64, 5.0f64, 0.0f64)
+    assert wx < -4.99f64
+    let (_sx, _sy, sz) = fall_rotate_vec(DIR_SOUTH, 90.0f32, 0.0f64, 5.0f64, 0.0f64)
+    assert sz > 4.99f64
+    let (_nx, _ny, nz) = fall_rotate_vec(DIR_NORTH, 90.0f32, 0.0f64, 5.0f64, 0.0f64)
+    assert nz < -4.99f64
+}
+
+test "DTS1 save/load round-trip and corrupt/truncated blob rejection" {
+    let s: DtStore = dt_store_new()
+    s.coord_xor = 1337i32
+    s.next_fall_id = 9u64
+    s.root_species.insert(pos_key(0i32, 10i32, 63i32, -4i32), SP_APPLE_OAK)
+    s.root_species.insert(pos_key(-1i32, 2i32, 40i32, 8i32), SP_MEGA_CRIMSON)
+    s.effectors.push(LingeringEffector { root: pos_key(0i32, 10i32, 63i32, -4i32), entity_bits: 0u64, ticks: 12u32, pulses_done: 3u32, max_pulses: 64u32 })
+    let dr: Vec<PendingDrop> = Vec.new<PendingDrop>()
+    dr.push(PendingDrop { item_hash: mc_hash("oak_log"), count: 7u32 })
+    dr.push(PendingDrop { item_hash: mc_hash("stick"), count: 3u32 })
+    s.falling.push(FallingTreeServer {
+        id: 5u64, entity_bits: 0u64, dim: 0i32, base: pos3(1i32, 64i32, 2i32),
+        cur_y: 64.0f64, vy: 0.0f64, tool_dir: DIR_EAST, species: SP_OAK,
+        is_branch: false, has_leaves: true, vol_logs: 7.375f32, mass_y: 3.0f32,
+        angle_deg: 30.0f32, fall_speed: 2.0f32, age: 10u32, touched_tick: 0i32,
+        bounces: 0u8, on_ground: true, hit_water: false, end_sound_played: false,
+        dropped: false, max_dy: 6i32, drops: move dr, hit_entities: Vec.new<u64>(),
+    })
+
+    let raw: Vec<u8> = encode_dt_store(s)
+    let .Some(dec) = decode_dt_store(raw.view_of()) else {
+        assert false
+        return
+    }
+    assert dec.coord_xor == 1337i32
+    assert dec.root_species.lookup(pos_key(0i32, 10i32, 63i32, -4i32)) == .Some(SP_APPLE_OAK)
+    assert dec.root_species.lookup(pos_key(-1i32, 2i32, 40i32, 8i32)) == .Some(SP_MEGA_CRIMSON)
+    assert dec.effectors.len() == 1u64
+    assert dec.falling.len() == 1u64
+    assert dec.falling[0u64].drops.len() == 2u64
+    assert dec.falling[0u64].drops[0u64].count == 7u32
+
+    // Truncated and bit-flipped blobs must fail closed.
+    assert decode_dt_store(raw.view_of()[0u64..(raw.len() - 1u64)]).is_none()
+    assert decode_dt_store(raw.view_of()[0u64..10u64]).is_none()
+    raw[10u64] = raw[10u64] ^ 0x01u8
+    assert decode_dt_store(raw.view_of()).is_none()
+}
+
+test "custom crafting: seed_conversion keeps dirt_bucket remainder, mega_seed 2x2" {
+    let db: marrow.StackHandle = make_stack(dt_hash("dirt_bucket"), 1i64, 0u32)
+    let oak_sap: marrow.StackHandle = make_stack(mc_hash("oak_sapling"), 1i64, 0u32)
+    let apple: marrow.StackHandle = make_stack(mc_hash("apple"), 1i64, 0u32)
+    let empty: marrow.StackHandle = marrow.stack_handle_empty()
+
+    // oak_sapling + dirt_bucket -> oak_seed + dirt_bucket remainder
+    let g1: [marrow.StackHandle; 4] = [db, oak_sap, empty, empty]
+    let .Some(o1) = eval_seed_conversion(g1, true) else { assert false; return }
+    assert stack_hash(o1.result) == dt_hash("oak_seed") && o1.result.amount == 1i64
+    assert stack_hash(o1.remainders[0u64]) == dt_hash("dirt_bucket")
+    assert stack_hash(o1.remainders[1u64]) == 0u64
+
+    // Reverse: oak_seed + dirt_bucket -> oak_sapling
+    let g2: [marrow.StackHandle; 4] = [empty, make_stack(dt_hash("oak_seed"), 1i64, 0u32), db, empty]
+    let .Some(o2) = eval_seed_conversion(g2, true) else { assert false; return }
+    assert stack_hash(o2.result) == mc_hash("oak_sapling")
+    assert stack_hash(o2.remainders[2u64]) == dt_hash("dirt_bucket")
+
+    // One-way: apple -> apple_oak_seed, NOT apple_oak_seed -> apple!
+    let g3: [marrow.StackHandle; 2] = [db, apple]
+    let .Some(o3) = eval_seed_conversion(g3, true) else { assert false; return }
+    assert stack_hash(o3.result) == dt_hash("apple_oak_seed")
+    let g4: [marrow.StackHandle; 2] = [db, make_stack(dt_hash("apple_oak_seed"), 1i64, 0u32)]
+    assert eval_seed_conversion(g4, true).is_none()
+
+    // Disabled config rejects.
+    assert eval_seed_conversion(g1, false).is_none()
+
+    // Mega seed: 4 spruce_seed -> mega_spruce_seed; 4 oak_seed -> None.
+    let ss: marrow.StackHandle = make_stack(dt_hash("spruce_seed"), 1i64, 0u32)
+    let gm: [marrow.StackHandle; 4] = [ss, ss, ss, ss]
+    let .Some(om) = eval_mega_seed(2u8, 2u8, gm, true) else { assert false; return }
+    assert stack_hash(om.result) == dt_hash("mega_spruce_seed")
+    let os: marrow.StackHandle = make_stack(dt_hash("oak_seed"), 1i64, 0u32)
+    let go: [marrow.StackHandle; 4] = [os, os, os, os]
+    assert eval_mega_seed(2u8, 2u8, go, true).is_none()
+
+    // Chained DendroPotion brewing: only biochar (0) upgrades; finished potions are rejected.
+    let bp: marrow.StackHandle = make_stack(dt_hash("dendro_potion"), 1i64, 0u32)
+    let bb: marrow.StackHandle = make_stack(mc_hash("bone_block"), 1i64, 0u32)
+    let br: [marrow.StackHandle; 2] = [bp, bb]
+    assert eval_dendro_brewing(br, POTION_BIOCHAR, mc_hash("bone_block"), POTION_BURGEONING) == .Some(POTION_BURGEONING)
+    assert eval_dendro_brewing(br, POTION_MEGA, mc_hash("bone_block"), POTION_BURGEONING).is_none()
+    assert eval_dendro_brewing(br, POTION_BIOCHAR, mc_hash("slime_ball"), POTION_DEPLETION).is_none()
+}
+
+test "command parser, permissions, MCP1 patches, and C2S validation" {
+    let o: Pos3 = pos3(10i32, 64i32, -5i32)
+    assert parse_dt_command("/help", o) is .NotOurs
+    let c_get: DtCommand = parse_dt_command("/dt gettree ~ ~-1 ~2", o)
+    assert dt_command_perm(c_get) == 0u8
+    let c_set: DtCommand = parse_dt_command("/dynamictrees settree 0 63 0 dynamictrees:cherry \"JJJ0\" 1 12", o)
+    assert dt_command_perm(c_set) == 2u8
+    let c_fg: DtCommand = parse_dt_command("/dt fertility 0 63 0", o)
+    assert dt_command_perm(c_fg) == 0u8
+    let c_fs: DtCommand = parse_dt_command("/dt fertility 0 63 0 15", o)
+    assert dt_command_perm(c_fs) == 2u8
+    assert parse_hex_rgb("88FF00") == .Some(0x0088_FF00u32)
+    assert parse_hex_rgb("0x00ffff") == .Some(0x0000_FFFFu32)
+    assert parse_hex_rgb("ZZZZZZ").is_none()
+
+    // MCP1 patches decode cleanly.
+    let pp: Vec<u8> = encode_potion_mcp1(POTION_BURGEONING)
+    let .Some(dp) = component.decode_patch(pp.view_of()) else { assert false; return }
+    assert dp.has_key(KEY_POTION_INDEX)
+    assert dp.has_key(component.KEY_CUSTOM_MODEL_DATA)
+
+    let sp: Vec<u8> = encode_staff_mcp1(staff_data_default())
+    let .Some(ds) = component.decode_patch(sp.view_of()) else { assert false; return }
+    assert ds.has_key(KEY_STAFF_SPECIES) && ds.has_key(KEY_JOCODE)
+
+    // C2S strict validation.
+    let pkt: [u8; 6] = encode_c2s_config_set(0u8, 0i32)
+    assert decode_c2s_config_set(pkt) == .Some((0u8, 0i32))
+    let bad_len: [u8; 5] = [1u8, 0u8, 0u8, 0u8, 0u8]
+    assert decode_c2s_config_set(bad_len).is_none()
+    let bad_fid: [u8; 6] = [1u8, 99u8, 0u8, 0u8, 0u8, 0u8]
+    assert decode_c2s_config_set(bad_fid).is_none()
+}
+
+test "StateTag parser round-trips formatted branch, rooty, leaves, shell, and root states" {
+    let bs: str = format_branch_state(FAM_CHERRY, 0u8, 5u8, 0b00_1011u8, false, 0u8)
+    let bt: StateTag = parse_state_tag(bs)
+    assert bt.kind == SK_BRANCH && bt.idx == FAM_CHERRY && bt.val == 5u8 && bt.aux == 0u8 && bt.mask == 0b00_1011u8
+
+    let rs: str = format_rooty_state(SOIL_IDX_DIRT, 12u8, true, 0u8, false)
+    let rt: StateTag = parse_state_tag(rs)
+    assert rt.kind == SK_ROOTY && rt.idx == SOIL_IDX_DIRT && rt.val == 12u8 && (rt.flags & 2u8) != 0u8
+
+    let ls: str = format_leaves_state(LV_CRIMSON, 7u8, false, false)
+    let lt: StateTag = parse_state_tag(ls)
+    assert lt.kind == SK_LEAVES && lt.idx == LV_CRIMSON && lt.val == 7u8
+
+    let sh: str = format_shell_state(3u8, 14u8, false)
+    let sht: StateTag = parse_state_tag(sh)
+    assert sht.kind == SK_TRUNK_SHELL && sht.idx == 3u8 && sht.val == 14u8
+}

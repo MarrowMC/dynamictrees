@@ -1,0 +1,9 @@
+{
+  "type": "marrow:custom_brewing",
+  "id": "dynamictrees:dendro_potion_depletion",
+  "input": "dynamictrees:dendro_potion",
+  "reagent": "minecraft:slime_ball",
+  "output": {
+    "id": "dynamictrees:dendro_potion"
+  }
+}

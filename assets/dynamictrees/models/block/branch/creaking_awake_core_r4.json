@@ -1,0 +1,7 @@
+{
+  "parent": "dynamictrees:block/branch/tpl_core_r4",
+  "textures": {
+    "bark": "minecraft:block/creaking_heart_awake",
+    "rings": "minecraft:block/creaking_heart_top_awake"
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "parent": "minecraft:block/block",
+  "ambientocclusion": false,
+  "textures": {
+    "particle": "minecraft:block/resin_clump",
+    "resin": "minecraft:block/resin_clump"
+  },
+  "elements": [
+    {
+      "from": [
+        4.96,
+        5,
+        4.96
+      ],
+      "to": [
+        11.04,
+        11,
+        11.04
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            5,
+            5,
+            11,
+            11
+          ],
+          "texture": "#resin"
+        },
+        "south": {
+          "uv": [
+            5,
+            5,
+            11,
+            11
+          ],
+          "texture": "#resin"
+        },
+        "west": {
+          "uv": [
+            5,
+            5,
+            11,
+            11
+          ],
+          "texture": "#resin"
+        },
+        "east": {
+          "uv": [
+            5,
+            5,
+            11,
+            11
+          ],
+          "texture": "#resin"
+        }
+      }
+    }
+  ]
+}

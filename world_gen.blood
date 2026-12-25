@@ -1,0 +1,1007 @@
+namespace dynamictrees
+
+// `JoCode` tree & aerial-root generator (iterative fork/return + `InflatorNode` +
+// `LeafClusters` stamping + smother + `GenFeature`s), `HOOK_CHUNK_GEN` PoissonDisc
+// worldgen, `FallingTreeEntity` / `LingeringEffector` / `Seed` auto-plant tickers,
+// and `/dt clearorphaned` + `/dt purgetrees`.
+
+@derive(Copy, Eq)
+priv struct ForkState {
+    pub pos: Pos3
+    pub disabled: bool
+}
+
+@derive(Copy, Eq)
+priv struct GenNode {
+    pub pos: Pos3
+    pub parent: i32
+    pub radius: u8
+    pub radius_f: f32
+    pub child_count: u8
+    pub in_trunk: bool
+}
+
+/// Generates a full dynamic tree from a `JoCode` string at `(dim, root_pos)`.
+/// Computes the branch graph, `InflatorNode` radii, and 6-way connections cleanly in memory
+/// before writing blocks (zero recursion, bounded by `MAX_NET_NODES`).
+pub fn generate_from_jocode(
+    mut c: StateCache,
+    mut store: DtStore,
+    cfg: DtConfig,
+    dim: i32,
+    root_pos: Pos3,
+    species_idx: u8,
+    code: str,
+    facing: u8,
+    fertility: u8,
+    careful: bool,
+    world_gen: bool,
+    mut rng: Rng,
+) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    if species_idx >= SPECIES_COUNT {
+        return false
+    }
+    let sp: SpeciesSpec = species_spec(species_idx)
+    let fs: FamilySpec = family_spec(sp.family)
+    let ins: Vec<u8> = jocode_decode(code)
+    if ins.is_empty() {
+        return false
+    }
+
+    // 1. Optional `clear_volume` (clears replaceable foliage above root).
+    if (sp.features & GF_CLEAR_VOLUME) != 0u32 && !world_gen {
+        let cy: i32 = 1i32
+        while cy <= 6i32 {
+            let cp: Pos3 = pos3(root_pos.x, root_pos.y + cy, root_pos.z)
+            if wt_get_tag(mut c, dim, cp).kind == SK_REPLACEABLE {
+                wt_set_id(mut c, dim, cp, 0u32)
+            }
+            cy += 1i32
+        }
+    }
+
+    // 2. Execute JoCode iteratively into `nodes` (and `pos_to_idx`).
+    let nodes: Vec<GenNode> = Vec.with_capacity<GenNode>(64u64)
+    let pos_to_idx: Map<Pos3, u32> = Map.new<Pos3, u32>()
+    let fstack: Vec<ForkState> = Vec.with_capacity<ForkState>(32u64)
+    let cur: Pos3 = root_pos
+    let disabled: bool = false
+    let ii: u64 = 0u64
+    while ii < ins.len() && nodes.len() < MAX_NET_NODES {
+        let op: u8 = jocode_unmap_dir(facing, ins[ii])
+        if op == JC_FORK {
+            if fstack.len() < 128u64 {
+                fstack.push(ForkState { pos: cur, disabled })
+            }
+        } else if op == JC_RETURN {
+            if fstack.is_empty() {
+                break
+            }
+            let fs_top: ForkState = fstack.pop() ?? ForkState { pos: root_pos, disabled: true }
+            cur = fs_top.pos
+            disabled = fs_top.disabled
+        } else if op < 6u8 {
+            let prev: Pos3 = cur
+            cur = pos_step(cur, op)
+            if !disabled {
+                if pos_to_idx.contains(cur) {
+                    // Already placed in this tree; continue without duplicating.
+                } else {
+                    let t: StateTag = wt_get_tag(mut c, dim, cur)
+                    let free: bool = state_tag_is_free(t) || t.kind == SK_LEAVES || t.kind == SK_SAPLING
+                    let clear_nb: bool = !careful || is_clear_of_branches(mut c, dim, cur, dir_opp(op))
+                    if free && clear_nb && cur.y > root_pos.y {
+                        let par: i32 = match pos_to_idx.lookup(prev) {
+                            .Some(pi) => pi.to_i32(),
+                            .None => -1i32,
+                        }
+                        if par >= 0i32 {
+                            let pn: GenNode = nodes[par.to_u64()]
+                            nodes[par.to_u64()] = GenNode { child_count: pn.child_count + 1u8, ..pn }
+                        }
+                        let in_tr: bool = cur.x == root_pos.x && cur.z == root_pos.z
+                        let nid: u32 = nodes.len().to_u32()
+                        pos_to_idx.insert(cur, nid)
+                        nodes.push(GenNode {
+                            pos: cur,
+                            parent: par,
+                            radius: fs.primary_thickness,
+                            radius_f: fs.primary_thickness.to_f32(),
+                            child_count: 0u8,
+                            in_trunk: in_tr,
+                        })
+                    } else {
+                        disabled = true
+                    }
+                }
+            }
+        }
+        ii += 1u64
+    }
+
+    let tree_pos: Pos3 = pos_step(root_pos, DIR_UP)
+    if nodes.is_empty() || !pos_to_idx.contains(tree_pos) {
+        return false
+    }
+
+    // 3. `InflatorNode` bottom-up pass (reverse insertion order guarantees children before parents!).
+    let area_acc: Vec<f32> = Vec.with_capacity<f32>(nodes.len())
+    let k: u64 = 0u64
+    while k < nodes.len() {
+        area_acc.push(0.0f32)
+        k += 1u64
+    }
+    let idx: u64 = nodes.len()
+    let highest_trunk_y: i32 = tree_pos.y
+    while idx > 0u64 {
+        idx -= 1u64
+        let nd: GenNode = nodes[idx]
+        if nd.in_trunk && nd.pos.y > highest_trunk_y {
+            highest_trunk_y = nd.pos.y
+        }
+        let (rf, ru): (f32, u8) = if nd.child_count == 0u8 {
+            (fs.primary_thickness.to_f32(), fs.primary_thickness)
+        } else {
+            // Upstream worldGenTaperingFactor is 1.5 for fuller mature trunks.
+            inflate_radius(area_acc[idx], sp.tapering * 1.5f32, fs.secondary_thickness, sp.max_branch_radius, nd.in_trunk)
+        }
+        nodes[idx] = GenNode { radius: ru, radius_f: rf, ..nd }
+        if nd.parent >= 0i32 {
+            let pi: u64 = nd.parent.to_u64()
+            area_acc[pi] = area_acc[pi] + rf * rf
+        }
+    }
+
+    // Optional `bottom_flare`: thicken the bottom 1-2 trunk blocks slightly.
+    if (sp.features & GF_BOTTOM_FLARE) != 0u32 {
+        if pos_to_idx.lookup(tree_pos) is .Some(bi0) {
+            let b0: GenNode = nodes[bi0.to_u64()]
+            if b0.radius >= 6u8 && b0.radius < sp.max_branch_radius {
+                let nr: u8 = if b0.radius + 2u8 > sp.max_branch_radius { sp.max_branch_radius } else { b0.radius + 2u8 }
+                nodes[bi0.to_u64()] = GenNode { radius: nr, ..b0 }
+            }
+        }
+    }
+
+    // 4. Place `rooty_*` soil and all branch blocks with exact 6-way connection masks.
+    let base_r: u8 = match pos_to_idx.lookup(tree_pos) {
+        .Some(bi0) => nodes[bi0.to_u64()].radius,
+        .None => fs.primary_thickness,
+    }
+    if !place_rooty_soil(mut c, mut store, dim, root_pos, species_idx, fertility, if base_r > 8u8 { 8u8 } else { base_r }) {
+        return false
+    }
+
+    // Optional `creaking_heart` index on pale oak (40% chance in worldgen or tall trunks).
+    let heart_idx: i32 = -1i32
+    if (sp.features & GF_CREAKING_HEART) != 0u32 && highest_trunk_y >= root_pos.y + 4i32 && rng_next_f32(mut rng) < 0.4f32 {
+        let hy: i32 = root_pos.y + 2i32 + rng_next_u32(mut rng, (highest_trunk_y - root_pos.y - 2i32).to_u32()).to_i32()
+        if pos_to_idx.lookup(pos3(root_pos.x, hy, root_pos.z)) is .Some(hi) {
+            heart_idx = hi.to_i32()
+        }
+    }
+
+    let ni: u64 = 0u64
+    while ni < nodes.len() {
+        let nd: GenNode = nodes[ni]
+        let mask: u8 = 0u8
+        if nd.radius < 8u8 {
+            let d: u8 = 0u8
+            while d < 6u8 {
+                let np: Pos3 = pos_step(nd.pos, d)
+                let nr: u8 = if np == root_pos && d == DIR_DOWN {
+                    8u8
+                } else {
+                    match pos_to_idx.lookup(np) {
+                        .Some(j) => nodes[j.to_u64()].radius,
+                        .None => 0u8,
+                    }
+                }
+                if branch_conn_should_draw(nd.radius, nr, d) {
+                    mask = mask | (1u8 << d)
+                }
+                d += 1u8
+            }
+        }
+        let is_heart: bool = ni.to_i32() == heart_idx
+        let variant: u8 = if is_heart { 3u8 } else { 0u8 }
+        let hflags: u8 = if is_heart { (if cfg.hide_creaking_heart { 2u8 } else { 0u8 }) | (1u8 << 2u8) } else { 0u8 }
+        let prev_t: StateTag = wt_get_tag(mut c, dim, nd.pos)
+        let wl: bool = prev_t.kind == SK_WATER && prev_t.val == 1u8
+        let _: bool = wt_set_name(mut c, dim, nd.pos, format_branch_state(sp.family, variant, nd.radius, mask, wl, hflags))
+        if nd.radius > 8u8 {
+            sync_trunk_shells(mut c, dim, nd.pos, nd.radius)
+        }
+        if !world_gen {
+            let h: f32 = branch_hardness(2.0f32, nd.radius, cfg.tree_hardness_multiplier, cfg.max_tree_hardness)
+            let _: bool = marrow.set_pos_break_speed(dim, nd.pos.x, nd.pos.y, nd.pos.z, clamp_f32(2.0f32 / h, 0.05f32, 16.0f32), 0u8)
+        }
+        ni += 1u64
+    }
+
+    // 5. Stamp `LeafClusters` around every twig (`child_count == 0`) into a sparse `leaf_map` (max hydration).
+    let leaf_map: Map<Pos3, u8> = Map.new<Pos3, u8>()
+    let ends: Vec<Pos3> = Vec.new<Pos3>()
+    let ls: LeavesSpec = leaves_spec(sp.leaves)
+    let dims: ClusterDims = cluster_dims(ls.cell_kit)
+    ni = 0u64
+    while ni < nodes.len() {
+        let nd: GenNode = nodes[ni]
+        if nd.child_count == 0u8 {
+            ends.push(nd.pos)
+            if sp.leaves < LEAVES_BLOCK_COUNT && leaf_map.len() < 4096u64 {
+                let dy: i32 = -dims.cy
+                while dy < dims.ly - dims.cy {
+                    let dz: i32 = -dims.cz
+                    while dz < dims.lz - dims.cz {
+                        let dx: i32 = -dims.cx
+                        while dx < dims.lx - dims.cx {
+                            let hv: u8 = cluster_voxel(ls.cell_kit, dx, dy, dz)
+                            if hv > 0u8 {
+                                let lp: Pos3 = pos3(nd.pos.x + dx, nd.pos.y + dy, nd.pos.z + dz)
+                                if !pos_to_idx.contains(lp) && lp.y > root_pos.y {
+                                    let prev_h: u8 = leaf_map.lookup(lp) ?? 0u8
+                                    if hv > prev_h {
+                                        leaf_map.insert(lp, hv)
+                                    }
+                                }
+                            }
+                            dx += 1i32
+                        }
+                        dz += 1i32
+                    }
+                    dy += 1i32
+                }
+            }
+        }
+        ni += 1u64
+    }
+
+    // 6. Place leaves from `leaf_map` (applying `smother` and `scruffy` variation).
+    let lkeys: [Pos3] = leaf_map.keys_view()
+    let li: u64 = 0u64
+    while li < lkeys.len() {
+        let lp: Pos3 = lkeys[li]
+        let hv: u8 = leaf_map.lookup(lp) ?? 0u8
+        let keep: bool = hv > 0u8
+        if keep && ls.is_scruffy && hv == 1u8 && rng_next_f32(mut rng) < 0.35f32 {
+            keep = false
+        }
+        if keep && ls.smother > 0u8 {
+            let ac: u8 = 0u8
+            let sy: i32 = 1i32
+            while sy <= ls.smother.to_i32() + 1i32 {
+                if leaf_map.contains(pos3(lp.x, lp.y + sy, lp.z)) {
+                    ac += 1u8
+                } else {
+                    break
+                }
+                sy += 1i32
+            }
+            if ac > ls.smother {
+                keep = false
+            }
+        }
+        if keep {
+            let _ = try_place_leaf(mut c, dim, lp, sp.leaves, hv, false, mut rng)
+        }
+        li += 1u64
+    }
+
+    // 7. `postGeneration` `GenFeature`s!
+    apply_post_gen_features(mut c, cfg, dim, root_pos, species_idx, base_r, highest_trunk_y, ends.view_of(), lkeys, world_gen, mut rng)
+    true
+}
+
+/// Generates mangrove aerial roots from a `*` `RootsJoCode` radiating from `(dim, root_pos)`.
+pub fn generate_roots_from_jocode(
+    mut c: StateCache,
+    dim: i32,
+    root_pos: Pos3,
+    roots_code: str,
+    facing: u8,
+    mut rng: Rng,
+) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    let ins: Vec<u8> = jocode_decode(roots_code)
+    if ins.is_empty() {
+        return false
+    }
+    let placed: Vec<Pos3> = Vec.with_capacity<Pos3>(32u64)
+    let seen: Set<Pos3> = Set.new<Pos3>()
+    let fstack: Vec<ForkState> = Vec.with_capacity<ForkState>(16u64)
+    let cur: Pos3 = root_pos
+    let disabled: bool = false
+    let i: u64 = 0u64
+    while i < ins.len() && placed.len() < 128u64 {
+        let op: u8 = jocode_unmap_dir(facing, ins[i])
+        if op == JC_FORK {
+            if fstack.len() < 64u64 { fstack.push(ForkState { pos: cur, disabled }) }
+        } else if op == JC_RETURN {
+            if fstack.is_empty() { break }
+            let top: ForkState = fstack.pop() ?? ForkState { pos: root_pos, disabled: true }
+            cur = top.pos
+            disabled = top.disabled
+        } else if op < 6u8 {
+            cur = pos_step(cur, op)
+            if !disabled && !seen.contains(cur) && cur != root_pos {
+                let t: StateTag = wt_get_tag(mut c, dim, cur)
+                if state_tag_is_free(t) {
+                    let _ = seen.insert(cur)
+                    placed.push(cur)
+                } else {
+                    disabled = true
+                }
+            }
+        }
+        i += 1u64
+    }
+    let pi: u64 = 0u64
+    while pi < placed.len() {
+        let rp: Pos3 = placed[pi]
+        let mossy: bool = rng_next_f32(mut rng) < 0.2f32
+        let wl: bool = wt_get_tag(mut c, dim, rp).kind == SK_WATER
+        let _: bool = wt_set_name(mut c, dim, rp, format_aerial_root_state(mossy, 3u8, 0u8, 0u8, wl))
+        pi += 1u64
+    }
+    pi = 0u64
+    while pi < placed.len() {
+        refresh_conn_at(mut c, dim, placed[pi])
+        pi += 1u64
+    }
+    !placed.is_empty()
+}
+
+priv fn apply_post_gen_features(
+    mut c: StateCache,
+    cfg: DtConfig,
+    dim: i32,
+    root_pos: Pos3,
+    sp_idx: u8,
+    base_r: u8,
+    highest_trunk_y: i32,
+    ends: [Pos3],
+    leaf_positions: [Pos3],
+    world_gen: bool,
+    mut rng: Rng,
+) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let sp: SpeciesSpec = species_spec(sp_idx)
+    let f: u32 = sp.features
+
+    // Conifer topper spire
+    if (f & GF_CONIFER_TOPPER) != 0u32 {
+        let ty: i32 = highest_trunk_y + 1i32
+        let _ = try_place_leaf(mut c, dim, pos3(root_pos.x, ty, root_pos.z), sp.leaves, 4u8, false, mut rng)
+        let _ = try_place_leaf(mut c, dim, pos3(root_pos.x, ty + 1i32, root_pos.z), sp.leaves, 3u8, false, mut rng)
+        let _ = try_place_leaf(mut c, dim, pos3(root_pos.x, ty + 2i32, root_pos.z), sp.leaves, 2u8, false, mut rng)
+        let d: u8 = 2u8
+        while d < 6u8 {
+            let _ = try_place_leaf(mut c, dim, pos_step(pos3(root_pos.x, ty, root_pos.z), d), sp.leaves, 2u8, false, mut rng)
+            d += 1u8
+        }
+    }
+
+    // Surface buttress roots (dark_oak, jungle/mega_jungle, pale_oak)
+    if (f & GF_ROOTS) != 0u32 && base_r >= 6u8 && family_spec(sp.family).has_surface_root {
+        let start_dist: i32 = if base_r >= 16u8 { 2i32 } else { 1i32 }
+        let d: u8 = 2u8
+        while d < 6u8 {
+            if rng_next_f32(mut rng) < 0.75f32 {
+                let rp: Pos3 = pos3(root_pos.x + dir_dx(d) * start_dist, root_pos.y + 1i32, root_pos.z + dir_dz(d) * start_dist)
+                let below: StateTag = wt_get_tag(mut c, dim, pos_step(rp, DIR_DOWN))
+                let here_t: StateTag = wt_get_tag(mut c, dim, rp)
+                if (state_tag_is_free(here_t) || here_t.kind == SK_TRUNK_SHELL) && !state_tag_is_free(below) {
+                    let rr: u8 = if base_r >= 12u8 { 5u8 } else { 3u8 }
+                    let opp_bit: u8 = 1u8 << (dir_opp(d) - 2u8)
+                    let _: bool = wt_set_name(mut c, dim, rp, format_surface_root_state(sp.family, rr, opp_bit, false))
+                }
+            }
+            d += 1u8
+        }
+    }
+
+    // Apple fruit under canopy leaves (apple_oak)
+    if (f & GF_FRUIT_APPLE) != 0u32 && !leaf_positions.is_empty() {
+        let placed: u32 = 0u32
+        let tries: u32 = 0u32
+        while tries < 32u32 && placed < 5u32 {
+            let lp: Pos3 = leaf_positions[rng_next_u32(mut rng, leaf_positions.len().to_u32()).to_u64()]
+            let ap: Pos3 = pos_step(lp, DIR_DOWN)
+            if ap.y > root_pos.y + 1i32 && wt_get_tag(mut c, dim, lp).kind == SK_LEAVES && wt_get_tag(mut c, dim, ap).kind == SK_AIR {
+                let age: u32 = 1u32 + rng_next_u32(mut rng, 3u32) // 1..3
+                let _: bool = wt_set_name(mut c, dim, ap, "dynamictrees:apple[age=${age}]")
+                placed += 1u32
+            }
+            tries += 1u32
+        }
+    }
+
+    // Cocoa pods on trunk (cocoa)
+    if (f & GF_POD_COCOA) != 0u32 {
+        let k: u32 = 0u32
+        while k < 3u32 {
+            let age: u8 = rng_next_u32(mut rng, 3u32).to_u8()
+            try_spawn_cocoa_on_trunk(mut c, dim, root_pos, age, mut rng)
+            k += 1u32
+        }
+    }
+
+    // Shroomlight inside nether fungus caps
+    if (f & GF_SHROOMLIGHT) != 0u32 && !ends.is_empty() {
+        let k: u32 = 0u32
+        while k < 3u32 {
+            let ep: Pos3 = ends[rng_next_u32(mut rng, ends.len().to_u32()).to_u64()]
+            let sp_p: Pos3 = pos_step(ep, DIR_DOWN)
+            let st: StateTag = wt_get_tag(mut c, dim, sp_p)
+            if (st.kind == SK_AIR || st.kind == SK_LEAVES) && sp_p.y > root_pos.y + 2i32 {
+                let _: bool = wt_set_name(mut c, dim, sp_p, "minecraft:shroomlight")
+                refresh_conn_at(mut c, dim, ep)
+            }
+            k += 1u32
+        }
+    }
+
+    // Hanging weeping vines (crimson) or pale hanging moss (pale_oak)
+    if ((f & GF_WEEPING_VINES) != 0u32 || (f & GF_PALE_MOSS) != 0u32) && !leaf_positions.is_empty() {
+        let is_moss: bool = (f & GF_PALE_MOSS) != 0u32
+        let qty: u32 = if is_moss { 10u32 } else { 5u32 }
+        let max_len: i32 = if is_moss { 5i32 } else { 4i32 }
+        let k: u32 = 0u32
+        while k < qty {
+            let lp: Pos3 = leaf_positions[rng_next_u32(mut rng, leaf_positions.len().to_u32()).to_u64()]
+            if wt_get_tag(mut c, dim, lp).kind == SK_LEAVES {
+                let len: i32 = 1i32 + rng_next_u32(mut rng, max_len.to_u32()).to_i32()
+                let s: i32 = 1i32
+                while s <= len {
+                    let vp: Pos3 = pos3(lp.x, lp.y - s, lp.z)
+                    if vp.y <= root_pos.y + 1i32 || wt_get_tag(mut c, dim, vp).kind != SK_AIR {
+                        break
+                    }
+                    let is_tip: bool = s == len || wt_get_tag(mut c, dim, pos_step(vp, DIR_DOWN)).kind != SK_AIR
+                    let nm: str = if is_moss {
+                        if is_tip { "minecraft:pale_hanging_moss[tip=true]" } else { "minecraft:pale_hanging_moss[tip=false]" }
+                    } else {
+                        if is_tip { "minecraft:weeping_vines[age=20]" } else { "minecraft:weeping_vines_plant" }
+                    }
+                    let _: bool = wt_set_name(mut c, dim, vp, nm)
+                    s += 1i32
+                }
+            }
+            k += 1u32
+        }
+    }
+
+    // Side vines (jungle, swamp_oak, mangrove)
+    if (f & GF_VINES) != 0u32 && !leaf_positions.is_empty() {
+        let k: u32 = 0u32
+        while k < 10u32 {
+            let lp: Pos3 = leaf_positions[rng_next_u32(mut rng, leaf_positions.len().to_u32()).to_u64()]
+            let d: u8 = 2u8 + rng_next_u32(mut rng, 4u32).to_u8()
+            let vp0: Pos3 = pos_step(lp, d)
+            if wt_get_tag(mut c, dim, lp).kind == SK_LEAVES && wt_get_tag(mut c, dim, vp0).kind == SK_AIR {
+                let opp: u8 = dir_opp(d)
+                let vn: str = match opp {
+                    2u8 => "minecraft:vine[east=false,north=true,south=false,up=false,west=false]",
+                    3u8 => "minecraft:vine[east=false,north=false,south=true,up=false,west=false]",
+                    4u8 => "minecraft:vine[east=false,north=false,south=false,up=false,west=true]",
+                    _ => "minecraft:vine[east=true,north=false,south=false,up=false,west=false]",
+                }
+                let len: i32 = 1i32 + rng_next_u32(mut rng, 5u32).to_i32()
+                let s: i32 = 0i32
+                while s < len {
+                    let vp: Pos3 = pos3(vp0.x, vp0.y - s, vp0.z)
+                    if vp.y <= root_pos.y + 1i32 || wt_get_tag(mut c, dim, vp).kind != SK_AIR { break }
+                    let _: bool = wt_set_name(mut c, dim, vp, vn)
+                    s += 1i32
+                }
+            }
+            k += 1u32
+        }
+    }
+
+    // Podzol ring under mega spruce
+    if (f & GF_PODZOL) != 0u32 && cfg.generate_podzol {
+        let dz: i32 = -3i32
+        while dz <= 3i32 {
+            let dx: i32 = -3i32
+            while dx <= 3i32 {
+                if (dx != 0i32 || dz != 0i32) && dx * dx + dz * dz <= 10i32 && rng_next_f32(mut rng) < 0.65f32 {
+                    let gp: Pos3 = pos3(root_pos.x + dx, root_pos.y, root_pos.z + dz)
+                    let gt: StateTag = wt_get_tag(mut c, dim, gp)
+                    if gt.kind == SK_VANILLA_SOIL && (gt.idx == SOIL_IDX_GRASS || gt.idx == SOIL_IDX_DIRT) {
+                        let _: bool = wt_set_name(mut c, dim, gp, "minecraft:podzol")
+                    }
+                }
+                dx += 1i32
+            }
+            dz += 1i32
+        }
+    }
+
+    // Azalea root_system (rooted_dirt directly beneath rooty_rooted_dirt)
+    if (f & GF_ROOT_SYSTEM) != 0u32 {
+        let sy: i32 = 1i32
+        while sy <= 3i32 {
+            let rp: Pos3 = pos3(root_pos.x, root_pos.y - sy, root_pos.z)
+            let rt: StateTag = wt_get_tag(mut c, dim, rp)
+            if rt.kind == SK_VANILLA_SOIL && (rt.idx == SOIL_IDX_DIRT || rt.idx == SOIL_IDX_GRASS) {
+                let _: bool = wt_set_name(mut c, dim, rp, "minecraft:rooted_dirt")
+            } else {
+                break
+            }
+            sy += 1i32
+        }
+    }
+
+    // Bee nest (worldgen only, biome-weighted)
+    if world_gen && (f & GF_BEE_NEST) != 0u32 {
+        let prof: BiomeProfile = biome_profile_at(c, dim, root_pos.x, root_pos.y, root_pos.z)
+        if prof.bee_chance > 0.0f32 && rng_next_f32(mut rng) < prof.bee_chance {
+            let bp: Pos3 = pos3(root_pos.x, root_pos.y + 3i32, root_pos.z + 1i32)
+            if wt_get_tag(mut c, dim, bp).kind == SK_AIR {
+                let _: bool = wt_set_name(mut c, dim, bp, "minecraft:bee_nest[facing=south,honey_level=0]")
+            }
+        }
+    }
+}
+
+/// Generates deterministic Poisson-disc dynamic trees in chunk `(dim, cx, cz)` during `HOOK_CHUNK_GEN`.
+pub fn generate_chunk_trees(
+    mut c: StateCache,
+    mut store: DtStore,
+    cfg: DtConfig,
+    dim: i32,
+    cx: i32,
+    cz: i32,
+    world_seed: u64,
+) -> u32 needs { marrow.WorldRead, marrow.WorldWrite } {
+    if !cfg.world_gen || dt_config_dim_blacklisted(cfg, dim) {
+        return 0u32
+    }
+    if dim != 0i32 && dim != -1i32 {
+        return 0u32
+    }
+    let discs: [PoissonDisc; 16] = [PoissonDisc { x: 0i32, z: 0i32, radius: 4u8 }; 16]
+    let n: u64 = poisson_discs_for_chunk(world_seed, cx, cz, mut discs)
+    let placed: u32 = 0u32
+    let i: u64 = 0u64
+    while i < n {
+        let disc: PoissonDisc = discs[i]
+        i += 1u64
+        let rng: Rng = rng_new(world_seed ^ coord_hash(disc.x, dim, disc.z, store.coord_xor))
+        let gy_opt: Option<i32> = if dim == 0i32 {
+            match marrow.WorldRead.heightmap_y(dim, marrow.HEIGHTMAP_MOTION_BLOCKING_NO_LEAVES, disc.x, disc.z) {
+                .Some(hy) => .Some(hy - 1i32),
+                .None => .None,
+            }
+        } else {
+            // Subterranean nether ground finder (scan 32..100 for nylium with >= 6 air above).
+            let found: Option<i32> = .None
+            let y: i32 = 32i32
+            while y < 100i32 {
+                let t: StateTag = wt_get_tag(mut c, dim, pos3(disc.x, y, disc.z))
+                if t.kind == SK_VANILLA_SOIL && (t.idx == SOIL_IDX_CRIMSON_NYLIUM || t.idx == SOIL_IDX_WARPED_NYLIUM) {
+                    if wt_get_tag(mut c, dim, pos3(disc.x, y + 1i32, disc.z)).kind == SK_AIR
+                        && wt_get_tag(mut c, dim, pos3(disc.x, y + 5i32, disc.z)).kind == SK_AIR
+                    {
+                        found = .Some(y)
+                        break
+                    }
+                }
+                y += 1i32
+            }
+            found
+        }
+        let .Some(gy) = gy_opt else { continue }
+        let prof: BiomeProfile = biome_profile_at(c, dim, disc.x, gy + 1i32, disc.z)
+        if prof.chance <= 0.0f32 {
+            continue
+        }
+        let noise: f32 = value_noise_2d(world_seed ^ 0x4445_4E53u64, disc.x, disc.z, 1.0f32 / 96.0f32)
+        let dens: f32 = clamp_f32(noise * prof.density_mul + prof.density_add, 0.0f32, 1.0f32)
+        if rng_next_f32(mut rng) >= prof.chance * dens {
+            continue
+        }
+        let sp_idx: u8 = biome_pick_species(prof, mut rng)
+        if sp_idx == IDX_NONE {
+            continue
+        }
+        let rp: Pos3 = pos3(disc.x, gy, disc.z)
+        let gt: StateTag = wt_get_tag(mut c, dim, rp)
+        if gt.kind == SK_ROOTY {
+            continue
+        }
+        let smask: u16 = state_tag_soil_mask(gt)
+        if !species_accepts_soil(sp_idx, smask, true) {
+            continue
+        }
+        if sp_idx == SP_SWAMP_OAK && gt.kind == SK_WATER && cfg.swamp_oaks_in_water == SWAMP_DISABLED {
+            continue
+        }
+        let code: str = jocode_pick(sp_idx, disc.radius, false, mut rng)
+        let facing: u8 = 2u8 + rng_next_u32(mut rng, 4u32).to_u8()
+        if generate_from_jocode(mut c, mut store, cfg, dim, rp, sp_idx, code, facing, 0u8, true, true, mut rng) {
+            placed += 1u32
+        }
+    }
+    placed
+}
+
+/// Event emitted to `hooks.blood` when ticking falling trees so it can broadcast S2C packets.
+@derive(Copy, Eq)
+pub struct FallNetEvent {
+    /// `0` = state update, `1` = remove (with crash burst).
+    pub kind: u8
+    /// Falling tree ID.
+    pub id: u64
+    /// Dimension ID.
+    pub dim: i32
+    /// Current pivot Y.
+    pub cur_y: f64
+    /// Current tilt angle (degrees).
+    pub angle_deg: f32
+    /// Angular speed (deg/tick).
+    pub fall_speed: f32
+    /// Flags (`1` = bounced, `2` = hit_water).
+    pub flags: u8
+}
+
+/// Advances all active server-side `FallingTreeServer` instances by 1 tick.
+/// Guarantees every tree drops its exact `drops` payload at most once (zero dupe, zero void).
+pub fn tick_falling_trees(
+    mut c: StateCache,
+    mut store: DtStore,
+    cfg: DtConfig,
+    mut events: Vec<FallNetEvent>,
+) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    if store.falling.is_empty() {
+        return false
+    }
+    let dirty: bool = false
+    let keep: Vec<FallingTreeServer> = Vec.with_capacity<FallingTreeServer>(store.falling.len())
+    let old: Vec<FallingTreeServer> = std.mem.replace<Vec<FallingTreeServer>>(mut store.falling, Vec.new<FallingTreeServer>())
+    let i: u64 = 0u64
+    while i < old.len() {
+        let ft: FallingTreeServer = std.mem.replace<FallingTreeServer>(
+            mut old[i],
+            FallingTreeServer {
+                id: 0u64, entity_bits: 0u64, dim: 0i32, base: pos3(0i32, 0i32, 0i32),
+                cur_y: 0.0f64, vy: 0.0f64, tool_dir: DIR_SOUTH, species: SP_OAK,
+                is_branch: false, has_leaves: false, vol_logs: 0.0f32, mass_y: 1.0f32,
+                angle_deg: 0.0f32, fall_speed: 0.0f32, age: 0u32, touched_tick: 0i32,
+                bounces: 0u8, on_ground: false, hit_water: false, end_sound_played: false,
+                dropped: true, max_dy: 1i32, drops: Vec.new<PendingDrop>(), hit_entities: Vec.new<u64>(),
+            },
+        )
+        i += 1u64
+        ft.age += 1u32
+
+        // Reloaded or expired tree: settle immediately and drop once.
+        let done: bool = ft.age >= 160u32 || ft.bounces >= 2u8
+        let ev_flags: u8 = 0u8
+
+        if !done {
+            // Vertical gravity for cut base (important for pruned side branches!).
+            if !ft.on_ground {
+                ft.vy = ft.vy - TREE_GRAVITY
+                ft.cur_y = ft.cur_y + ft.vy
+                let by: i32 = floor_i32(ft.cur_y - 0.05f64)
+                let bt: StateTag = wt_get_tag(mut c, ft.dim, pos3(ft.base.x, by, ft.base.z))
+                if bt.kind == SK_WATER && !ft.hit_water {
+                    ft.hit_water = true
+                    ev_flags = ev_flags | 2u8
+                    marrow.WorldWrite.play_sound(dt_hash("falling_tree_hit_water"), 0u64, ft.dim, marrow.Vec3d { x: ft.base.x.to_f64() + 0.5f64, y: ft.cur_y, z: ft.base.z.to_f64() + 0.5f64 }, 1.5f32, 1.0f32, 0u16)
+                }
+                if !state_tag_is_free(bt) {
+                    ft.cur_y = (by + 1i32).to_f64()
+                    ft.vy = 0.0f64
+                    ft.on_ground = true
+                    if ft.touched_tick < 0i32 {
+                        ft.touched_tick = ft.age.to_i32()
+                    }
+                    if ft.is_branch {
+                        done = true
+                    }
+                }
+            }
+
+            // Angular topple acceleration (weighty upstream ~50-60 tick "Timber!" fallover).
+            let h2: f32 = clamp_f32(ft.mass_y * 2.0f32, 2.0f32, 40.0f32)
+            let accel: f32 = 0.16f32 / std.f32.sqrt(h2) + 0.03f32 * std.f32.sin(ft.angle_deg * 0.0174533f32)
+            if ft.on_ground || ft.is_branch {
+                ft.fall_speed = ft.fall_speed + accel
+                ft.angle_deg = ft.angle_deg + ft.fall_speed
+            }
+
+            // Check crown/trunk tip collision with ground or water once tilted past 20 deg.
+            if !done && ft.angle_deg >= 20.0f32 {
+                let probe_h: f64 = clamp_f64(ft.max_dy.to_f64() * 0.75f64, 1.0f64, 18.0f64)
+                let (rx, ry, rz): (f64, f64, f64) = fall_rotate_vec(ft.tool_dir, ft.angle_deg, 0.0f64, probe_h, 0.0f64)
+                let px: f64 = ft.base.x.to_f64() + 0.5f64 + rx
+                let py: f64 = ft.cur_y + ry
+                let pz: f64 = ft.base.z.to_f64() + 0.5f64 + rz
+                let pt: StateTag = wt_get_tag(mut c, ft.dim, pos3(floor_i32(px), floor_i32(py), floor_i32(pz)))
+                if pt.kind == SK_WATER && !ft.hit_water {
+                    ft.hit_water = true
+                    ev_flags = ev_flags | 2u8
+                    marrow.WorldWrite.play_sound(dt_hash("falling_tree_hit_water"), 0u64, ft.dim, marrow.Vec3d { x: px, y: py, z: pz }, 1.5f32, 1.0f32, 0u16)
+                }
+                // Damage living entities under the sweeping trunk (once each).
+                if cfg.enable_falling_tree_damage && ft.fall_speed > 1.5f32 && ft.hit_entities.len() < 32u64 {
+                    let dmg: f32 = falling_tree_damage(ft.vol_logs, ft.fall_speed, cfg.falling_tree_damage_multiplier)
+                    if dmg > 0.5f32 {
+                        let ebuf: [ai.EntityId; 16] = [ai.ENTITY_NULL; 16]
+                        let mn: marrow.Vec3d = marrow.Vec3d { x: px - 1.5f64, y: py - 1.5f64, z: pz - 1.5f64 }
+                        let mx: marrow.Vec3d = marrow.Vec3d { x: px + 1.5f64, y: py + 1.5f64, z: pz + 1.5f64 }
+                        let ec: u32 = marrow.WorldRead.entity_query_box(ft.dim, mn, mx, mut ebuf)
+                        let ei: u64 = 0u64
+                        while ei < ec.to_u64() && ei < 16u64 {
+                            let eid: ai.EntityId = ebuf[ei]
+                            if eid.bits != 0u64 && eid.bits != ft.entity_bits && !vec_has_u64(ft.hit_entities.view_of(), eid.bits) {
+                                if marrow.WorldRead.entity_get(eid) is .Some(info) {
+                                    if (info.flags & marrow.ENTITY_FLAG_LIVING) != 0u32 && !is_falling_tree_damage_immune(info.type_hash) {
+                                        ft.hit_entities.push(eid.bits)
+                                        let _ = marrow.WorldWrite.apply_damage(eid, dt_hash("falling_tree"), dmg, ai.ENTITY_NULL)
+                                    }
+                                }
+                            }
+                            ei += 1u64
+                        }
+                    }
+                }
+                let hit_solid: bool = (!state_tag_is_free(pt) && pt.kind != SK_LEAVES && ft.age > 12u32) || ft.angle_deg >= 88.0f32
+                if hit_solid && ft.fall_speed > 0.0f32 {
+                    if ft.angle_deg > 88.0f32 { ft.angle_deg = 88.0f32 }
+                    if !ft.end_sound_played {
+                        ft.end_sound_played = true
+                        let snd: str = falling_end_sound_path(ft.species, ft.vol_logs, ft.is_branch, ft.has_leaves, ft.hit_water)
+                        let pitch: f32 = falling_sound_pitch(ft.vol_logs, ft.is_branch)
+                        marrow.WorldWrite.play_sound(dt_hash(snd), 0u64, ft.dim, marrow.Vec3d { x: px, y: py + 0.5f64, z: pz }, 1.5f32, pitch, 0u16)
+                    }
+                    ft.bounces += 1u8
+                    ev_flags = ev_flags | 1u8
+                    if ft.bounces >= 2u8 || ft.fall_speed < 2.2f32 {
+                        done = true
+                    } else {
+                        ft.fall_speed = -ft.fall_speed * 0.28f32
+                    }
+                }
+            }
+
+            if ft.entity_bits != 0u64 {
+                let _: bool = marrow.WorldWrite.entity_set_pose(
+                    ai.EntityId { bits: ft.entity_bits },
+                    ft.base.x.to_f64() + 0.5f64, ft.cur_y, ft.base.z.to_f64() + 0.5f64,
+                    0.0f32, ft.angle_deg,
+                )
+            }
+        }
+
+        if done {
+            if !ft.end_sound_played {
+                ft.end_sound_played = true
+                let snd: str = falling_end_sound_path(ft.species, ft.vol_logs, ft.is_branch, ft.has_leaves, ft.hit_water)
+                let pitch: f32 = falling_sound_pitch(ft.vol_logs, ft.is_branch)
+                marrow.WorldWrite.play_sound(dt_hash(snd), 0u64, ft.dim, marrow.Vec3d { x: ft.base.x.to_f64() + 0.5f64, y: ft.cur_y + 0.5f64, z: ft.base.z.to_f64() + 0.5f64 }, 1.5f32, pitch, 0u16)
+            }
+            if !ft.dropped {
+                ft.dropped = true
+                dirty = true
+                let (rx, ry, rz): (f64, f64, f64) = fall_rotate_vec(ft.tool_dir, ft.angle_deg, 0.0f64, clamp_f64(ft.mass_y.to_f64() * 0.5f64, 0.5f64, 4.0f64), 0.0f64)
+                let dp: marrow.Vec3d = marrow.Vec3d {
+                    x: ft.base.x.to_f64() + 0.5f64 + rx,
+                    y: if ft.cur_y + ry < ft.cur_y + 0.5f64 { ft.cur_y + 0.5f64 } else { ft.cur_y + ry },
+                    z: ft.base.z.to_f64() + 0.5f64 + rz,
+                }
+                let di: u64 = 0u64
+                while di < ft.drops.len() {
+                    drop_items_split(ft.dim, dp, ft.drops[di].item_hash, ft.drops[di].count, 0u32)
+                    di += 1u64
+                }
+                ft.drops.clear()
+                // Server-side crash leaf-dust burst (bounded).
+                let lv_idx: u8 = species_spec(ft.species).leaves
+                if lv_idx < LEAVES_BLOCK_COUNT && cfg.max_falling_tree_leaves_particles > 0i32 {
+                    if resolve_state_id(mut c, "minecraft:${leaves_prim_path(lv_idx)}") is .Some(lsid) {
+                        let cnt: u32 = if cfg.max_falling_tree_leaves_particles > 32i32 { 32u32 } else { cfg.max_falling_tree_leaves_particles.to_u32() }
+                        let _: bool = marrow.WorldWrite.spawn_particle(
+                            ft.dim, mc_hash("block"), dp,
+                            marrow.Vec3d { x: 1.5f64, y: 0.6f64, z: 1.5f64 },
+                            0.12f32, cnt, lsid.to_u64(), marrow.PARTICLE_FLAG_BLOCK,
+                        )
+                    }
+                }
+            }
+            if ft.entity_bits != 0u64 {
+                let _: bool = marrow.WorldWrite.entity_despawn(ai.EntityId { bits: ft.entity_bits })
+            }
+            events.push(FallNetEvent { kind: 1u8, id: ft.id, dim: ft.dim, cur_y: ft.cur_y, angle_deg: ft.angle_deg, fall_speed: 0.0f32, flags: 1u8 })
+        } else {
+            events.push(FallNetEvent { kind: 0u8, id: ft.id, dim: ft.dim, cur_y: ft.cur_y, angle_deg: ft.angle_deg, fall_speed: ft.fall_speed, flags: ev_flags })
+            keep.push(move ft)
+        }
+    }
+    store.falling = move keep
+    dirty
+}
+
+/// Advances all active `LingeringEffector`s (Burgeoning potion: 1 pulse every 24 ticks until fertility == 0).
+pub fn tick_effectors(
+    mut c: StateCache,
+    mut store: DtStore,
+    cfg: DtConfig,
+    mut rng: Rng,
+) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    if store.effectors.is_empty() {
+        return false
+    }
+    let dirty: bool = false
+    let keep: Vec<LingeringEffector> = Vec.with_capacity<LingeringEffector>(store.effectors.len())
+    let old: Vec<LingeringEffector> = std.mem.replace<Vec<LingeringEffector>>(mut store.effectors, Vec.new<LingeringEffector>())
+    let i: u64 = 0u64
+    while i < old.len() {
+        let ef: LingeringEffector = old[i]
+        i += 1u64
+        ef.ticks += 1u32
+        let rp: Pos3 = pos3(ef.root.x, ef.root.y, ef.root.z)
+        let rt: StateTag = wt_get_tag(mut c, ef.root.dim, rp)
+        let alive: bool = rt.kind == SK_ROOTY && rt.val > 0u8 && (ef.max_pulses == 0u32 || ef.pulses_done < ef.max_pulses)
+        if alive {
+            if (ef.ticks % 8u32) == 0u32 {
+                let _: bool = marrow.WorldWrite.spawn_particle(
+                    ef.root.dim, mc_hash("happy_villager"),
+                    block_center(pos_step(rp, DIR_UP)),
+                    marrow.Vec3d { x: 0.5f64, y: 0.5f64, z: 0.5f64 },
+                    0.05f32, 3u32, 0u64, 0u32,
+                )
+            }
+            if (ef.ticks % 24u32) == 0u32 {
+                let _ = grow_pulse(mut c, mut store, cfg, ef.root.dim, rp, true, mut rng)
+                ef.pulses_done += 1u32
+                dirty = true
+            }
+            keep.push(ef)
+        } else {
+            if ef.entity_bits != 0u64 {
+                let _: bool = marrow.WorldWrite.entity_despawn(ai.EntityId { bits: ef.entity_bits })
+            }
+            dirty = true
+        }
+    }
+    store.effectors = move keep
+    dirty
+}
+
+/// Scans dropped seed `ItemEntity`s near online players and voluntarily plants them when
+/// their age reaches `seedTimeToLive - 20` (matching upstream `Seed.onEntityItemUpdate`).
+pub fn tick_seed_auto_plant(
+    mut c: StateCache,
+    cfg: DtConfig,
+    mut seen_seeds: Map<u64, u64>,
+    cur_tick: u64,
+    mut rng: Rng,
+) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if cfg.seed_time_to_live <= 0i32 {
+        return
+    }
+    let pids: [u32; 32] = [0u32; 32]
+    let pc: u32 = marrow.WorldRead.player_list(mut pids)
+    let item_type_h: u64 = mc_hash("item")
+    let ebuf: [ai.EntityId; 64] = [ai.ENTITY_NULL; 64]
+    let pi: u64 = 0u64
+    while pi < pc.to_u64() && pi < 32u64 {
+        let pid: u32 = pids[pi]
+        pi += 1u64
+        let dim: i32 = marrow.WorldRead.player_dim(pid)
+        let pp: marrow.Vec3d = marrow.WorldRead.player_pos(pid)
+        let mn: marrow.Vec3d = marrow.Vec3d { x: pp.x - 48.0f64, y: pp.y - 24.0f64, z: pp.z - 48.0f64 }
+        let mx: marrow.Vec3d = marrow.Vec3d { x: pp.x + 48.0f64, y: pp.y + 24.0f64, z: pp.z + 48.0f64 }
+        let ec: u32 = marrow.WorldRead.entity_query_box(dim, mn, mx, mut ebuf)
+        let ei: u64 = 0u64
+        while ei < ec.to_u64() && ei < 64u64 {
+            let eid: ai.EntityId = ebuf[ei]
+            ei += 1u64
+            let .Some(info) = marrow.WorldRead.entity_get(eid) else { continue }
+            if info.type_hash != item_type_h { continue }
+            let sh: marrow.StackHandle = marrow.WorldRead.entity_item(eid, 0u8)
+            let sd: u8 = seed_from_item_hash(stack_hash(sh))
+            if sd == IDX_NONE { continue }
+            let first_tick: u64 = match seen_seeds.lookup(eid.bits) {
+                .Some(t) => t,
+                .None => {
+                    if seen_seeds.len() >= MAX_TRACKED_SEEDS {
+                        seen_seeds = Map.new<u64, u64>()
+                    }
+                    seen_seeds.insert(eid.bits, cur_tick)
+                    cur_tick
+                },
+            }
+            let (_code, force_plant, custom_ls): (str, bool, i32) = read_seed_meta(sh.aux_val.to_u32())
+            let ttl: i32 = if custom_ls > 0i32 { custom_ls } else { cfg.seed_time_to_live }
+            let trigger: u64 = if ttl <= 20i32 { 10u64 } else { (ttl - 20i32).to_u64() }
+            if cur_tick >= first_tick + trigger && (info.flags & marrow.ENTITY_FLAG_ON_GROUND) != 0u32 {
+                let _ = seen_seeds.remove(eid.bits)
+                let sp_pos: Pos3 = pos3(floor_i32(info.pos.x), floor_i32(info.pos.y + 0.05f64), floor_i32(info.pos.z))
+                let sp_idx: u8 = seed_species(sd)
+                let prof: BiomeProfile = biome_profile_at(c, dim, sp_pos.x, sp_pos.y, sp_pos.z)
+                let forest_ok: bool = !cfg.seed_only_forest || prof.forestness >= 0.5f32 || cfg.seed_min_forestness > 0.0f64
+                let will_plant: bool = force_plant || (forest_ok && rng_next_f32(mut rng) < cfg.seed_plant_rate.to_f32())
+                // Atomically consume the seed ItemEntity before planting (zero dupe).
+                let taken: marrow.StackHandle = marrow.WorldWrite.entity_item_take(eid, 64u32)
+                if taken.amount > 0i64 && will_plant {
+                    let _ = plant_sapling(mut c, dim, sp_pos, sp_idx)
+                }
+            }
+        }
+    }
+}
+
+/// Removes orphaned branch blocks (or all dynamic trees when `purge_all == true`) in chunks
+/// within `radius` (`0..=4`) of `center`, scanning `center.y - 16 ..= center.y + 48`.
+pub fn clean_trees_in_chunks(
+    mut c: StateCache,
+    mut store: DtStore,
+    dim: i32,
+    center: Pos3,
+    radius: i32,
+    purge_all: bool,
+) -> u32 needs { marrow.WorldRead, marrow.WorldWrite } {
+    let r: i32 = clamp_i32(radius, 0i32, 4i32)
+    let ccx: i32 = center.x >> 4i32
+    let ccz: i32 = center.z >> 4i32
+    let y0: i32 = if center.y - 16i32 < -64i32 { -64i32 } else { center.y - 16i32 }
+    let y1: i32 = if center.y + 40i32 > 319i32 { 319i32 } else { center.y + 40i32 }
+    let removed: u32 = 0u32
+    let cz: i32 = ccz - r
+    while cz <= ccz + r {
+        let cx: i32 = ccx - r
+        while cx <= ccx + r {
+            let x0: i32 = cx * 16i32
+            let z0: i32 = cz * 16i32
+            let y: i32 = y0
+            while y <= y1 {
+                let dz: i32 = 0i32
+                while dz < 16i32 {
+                    let dx: i32 = 0i32
+                    while dx < 16i32 {
+                        let p: Pos3 = pos3(x0 + dx, y, z0 + dz)
+                        let sid: u32 = wt_get_id(c, dim, p)
+                        if sid != 0u32 {
+                            let t: StateTag = tag_of_state(mut c, sid)
+                            if purge_all {
+                                if t.kind == SK_ROOTY {
+                                    if kill_tree(mut c, mut store, dim, p) {
+                                        removed += 1u32
+                                    }
+                                } else if t.kind == SK_BRANCH || t.kind == SK_TRUNK_SHELL || t.kind == SK_SURFACE_ROOT || t.kind == SK_AERIAL_ROOT {
+                                    wt_set_id(mut c, dim, p, 0u32)
+                                    removed += 1u32
+                                }
+                            } else if t.kind == SK_BRANCH {
+                                if find_root_node(mut c, dim, p).is_none() {
+                                    if t.val > 8u8 { sync_trunk_shells(mut c, dim, p, 1u8) }
+                                    wt_set_id(mut c, dim, p, 0u32)
+                                    removed += 1u32
+                                }
+                            }
+                        }
+                        dx += 1i32
+                    }
+                    dz += 1i32
+                }
+                y += 1i32
+            }
+            cx += 1i32
+        }
+        cz += 1i32
+    }
+    removed
+}
+@budget(max_heap_allocs: 0)
+priv fn vec_has_u64(xs: [u64], v: u64) -> bool {
+    let i: u64 = 0u64
+    while i < xs.len() {
+        if xs[i] == v { return true }
+        i += 1u64
+    }
+    false
+}

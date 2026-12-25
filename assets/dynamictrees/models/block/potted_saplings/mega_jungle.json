@@ -1,0 +1,152 @@
+{
+  "ambientocclusion": false,
+  "textures": {
+    "particle": "#leaves",
+    "leaves": "minecraft:block/jungle_leaves",
+    "log": "minecraft:block/jungle_log"
+  },
+  "elements": [
+    {
+      "from": [
+        4.25,
+        8,
+        4.25
+      ],
+      "to": [
+        11.75,
+        18,
+        11.75
+      ],
+      "faces": {
+        "down": {
+          "uv": [
+            3,
+            3,
+            13,
+            13
+          ],
+          "texture": "#leaves",
+          "tintindex": 0
+        },
+        "up": {
+          "uv": [
+            3,
+            3,
+            13,
+            13
+          ],
+          "texture": "#leaves",
+          "tintindex": 0
+        },
+        "north": {
+          "uv": [
+            3,
+            3,
+            13,
+            13
+          ],
+          "texture": "#leaves",
+          "tintindex": 0
+        },
+        "south": {
+          "uv": [
+            3,
+            3,
+            13,
+            13
+          ],
+          "texture": "#leaves",
+          "tintindex": 0
+        },
+        "west": {
+          "uv": [
+            3,
+            3,
+            13,
+            13
+          ],
+          "texture": "#leaves",
+          "tintindex": 0
+        },
+        "east": {
+          "uv": [
+            3,
+            3,
+            13,
+            13
+          ],
+          "texture": "#leaves",
+          "tintindex": 0
+        }
+      }
+    },
+    {
+      "from": [
+        6.875,
+        4,
+        6.875
+      ],
+      "to": [
+        9.125,
+        9,
+        9.125
+      ],
+      "faces": {
+        "down": {
+          "uv": [
+            7,
+            7,
+            10,
+            10
+          ],
+          "texture": "#log"
+        },
+        "up": {
+          "uv": [
+            7,
+            7,
+            10,
+            10
+          ],
+          "texture": "#log"
+        },
+        "north": {
+          "uv": [
+            7,
+            0,
+            10,
+            6
+          ],
+          "texture": "#log"
+        },
+        "south": {
+          "uv": [
+            7,
+            0,
+            10,
+            6
+          ],
+          "texture": "#log"
+        },
+        "west": {
+          "uv": [
+            7,
+            0,
+            10,
+            6
+          ],
+          "texture": "#log"
+        },
+        "east": {
+          "uv": [
+            7,
+            0,
+            10,
+            6
+          ],
+          "texture": "#log"
+        }
+      }
+    }
+  ]
+}

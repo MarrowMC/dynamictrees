@@ -1,0 +1,169 @@
+{
+  "multipart": [
+    {
+      "apply": {
+        "model": "minecraft:block/flower_pot"
+      }
+    },
+    {
+      "when": {
+        "species": "acacia"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/acacia"
+      }
+    },
+    {
+      "when": {
+        "species": "apple_oak"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/apple_oak"
+      }
+    },
+    {
+      "when": {
+        "species": "azalea"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/azalea"
+      }
+    },
+    {
+      "when": {
+        "species": "birch"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/birch"
+      }
+    },
+    {
+      "when": {
+        "species": "cherry"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/cherry"
+      }
+    },
+    {
+      "when": {
+        "species": "cocoa"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/cocoa"
+      }
+    },
+    {
+      "when": {
+        "species": "crimson"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/crimson"
+      }
+    },
+    {
+      "when": {
+        "species": "dark_oak"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/dark_oak"
+      }
+    },
+    {
+      "when": {
+        "species": "jungle"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/jungle"
+      }
+    },
+    {
+      "when": {
+        "species": "mangrove"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/mangrove"
+      }
+    },
+    {
+      "when": {
+        "species": "mega_crimson"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/mega_crimson"
+      }
+    },
+    {
+      "when": {
+        "species": "mega_jungle"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/mega_jungle"
+      }
+    },
+    {
+      "when": {
+        "species": "mega_spruce"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/mega_spruce"
+      }
+    },
+    {
+      "when": {
+        "species": "mega_warped"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/mega_warped"
+      }
+    },
+    {
+      "when": {
+        "species": "oak"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/oak"
+      }
+    },
+    {
+      "when": {
+        "species": "pale_oak"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/pale_oak"
+      }
+    },
+    {
+      "when": {
+        "species": "spruce"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/spruce"
+      }
+    },
+    {
+      "when": {
+        "species": "swamp_oak"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/swamp_oak"
+      }
+    },
+    {
+      "when": {
+        "species": "tall_birch"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/tall_birch"
+      }
+    },
+    {
+      "when": {
+        "species": "warped"
+      },
+      "apply": {
+        "model": "dynamictrees:block/potted_saplings/warped"
+      }
+    }
+  ]
+}

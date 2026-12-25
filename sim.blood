@@ -1,0 +1,1167 @@
+namespace dynamictrees
+
+// Pure, zero-allocation-hot-path Dynamic Trees simulation primitives:
+//   - `NetVolume` (exact `r * r * 64` voxels, `4096` per log, 8 sticks per partial log)
+//   - Branch hardness, axe damage, and 6-way zero-gap/zero-Z-fight sleeve rule
+//   - `GrowSignal` and all 7 `GrowthLogicKit`s + `Inflator` radius formula
+//   - `FallingTree` rigid-body topple/bounce math & quaternion rotation
+//   - Chunk-boundary-consistent 2-round Luby MIS `PoissonDisc` sampler
+//   - `BiomeDatabase` matching upstream `trees/dynamictrees/world_gen/default.json`
+//   - Compact `StateTag` classification & state-string parser/formatter
+
+/// `NetVolume` branch slot: normal branch.
+pub const VOL_NORMAL: u64 = 0u64
+/// `NetVolume` branch slot: stripped branch.
+pub const VOL_STRIPPED: u64 = 1u64
+/// `NetVolume` branch slot: resin pale oak branch.
+pub const VOL_RESIN: u64 = 2u64
+/// `NetVolume` branch slot: creaking heart branch.
+pub const VOL_HEART: u64 = 3u64
+
+/// Exact accumulated wood volume in 1x1x1 pixel voxels (`4096` voxels = 1 log).
+@derive(Copy, Eq)
+pub struct NetVolume {
+    /// Per-variant voxel totals (`[normal, stripped, resin, heart]`).
+    pub slots: [u64; 4]
+}
+
+/// Returns an empty `NetVolume`.
+@budget(max_heap_allocs: 0)
+pub fn net_volume_zero() -> NetVolume {
+    NetVolume { slots: [0u64; 4] }
+}
+
+/// Returns the voxel volume of a single branch block of `radius` (`r * r * 64`).
+@budget(max_heap_allocs: 0)
+pub fn branch_voxels(radius: u8) -> u64 {
+    let r: u64 = radius.to_u64()
+    r * r * 64u64
+}
+
+/// Adds a branch of `(radius, slot)` into `vol` with saturating addition.
+@budget(max_heap_allocs: 0)
+pub fn net_volume_add(mut vol: NetVolume, radius: u8, slot: u64) {
+    let s: u64 = if slot < 4u64 { slot } else { 0u64 }
+    let add: u64 = branch_voxels(radius)
+    let cur: u64 = vol.slots[s]
+    let max_v: u64 = 1_000_000_000_000u64
+    vol.slots[s] = if cur > max_v - add { max_v } else { cur + add }
+}
+
+/// Returns the total raw voxel count across all 4 branch slots.
+@budget(max_heap_allocs: 0)
+pub fn net_volume_total(vol: NetVolume) -> u64 {
+    vol.slots[0u64] + vol.slots[1u64] + vol.slots[2u64] + vol.slots[3u64]
+}
+
+/// Returns total volume in log units (`f32`).
+@budget(max_heap_allocs: 0)
+pub fn net_volume_logs_f32(vol: NetVolume) -> f32 {
+    net_volume_total(vol).to_f32() / 4096.0f32
+}
+
+/// Multiplies each slot of `vol` by `mult` (clamped to `[0.0, 128.0]`), matching upstream `multiplyVolume`.
+@budget(max_heap_allocs: 0)
+pub fn net_volume_scale(vol: NetVolume, mult: f64) -> NetVolume {
+    let m: f64 = clamp_f64(mult, 0.0f64, 128.0f64)
+    let out: NetVolume = net_volume_zero()
+    let i: u64 = 0u64
+    while i < 4u64 {
+        let scaled: f64 = std.f64.floor(vol.slots[i].to_f64() * m)
+        out.slots[i] = if scaled <= 0.0f64 { 0u64 } else if scaled >= 1_000_000_000_000.0f64 { 1_000_000_000_000u64 } else { scaled.to_u64() }
+        i += 1u64
+    }
+    out
+}
+
+/// Converts raw `voxels` into exact `(logs, sticks)` matching upstream
+/// `MultiplyByLogsCount` (`floor(v / 4096)`) and `MultiplyBySticksCount` (`8 * (v % 4096) / 4096`).
+@budget(max_heap_allocs: 0)
+pub fn voxels_to_logs_and_sticks(voxels: u64, drop_sticks: bool) -> (u32, u32) {
+    let logs_u64: u64 = voxels / VOXELS_PER_LOG
+    let rem: u64 = voxels % VOXELS_PER_LOG
+    let sticks_u64: u64 = if drop_sticks { (rem * 8u64) / VOXELS_PER_LOG } else { 0u64 }
+    let logs: u32 = if logs_u64 > 65_535u64 { 65_535u32 } else { logs_u64.to_u32() }
+    (logs, sticks_u64.to_u32())
+}
+
+/// Computes exact upstream `BasicBranchBlock.getHardness`.
+@budget(max_heap_allocs: 0)
+pub fn branch_hardness(base_log_hardness: f32, radius: u8, mult: f64, max_h: f64) -> f32 {
+    let r: f64 = (if radius == 0u8 { 1u8 } else { radius }).to_f64()
+    let h: f64 = base_log_hardness.to_f64() * clamp_f64(mult, 1.0f64 / 128.0f64, 32.0f64) * (r * r) / 64.0f64 * 8.0f64
+    let capped: f64 = if h > max_h { max_h } else if h < 0.05f64 { 0.05f64 } else { h }
+    capped.to_f32()
+}
+
+/// Computes extra axe durability damage (in addition to vanilla's 1, or total) for `axeDamageMode`.
+@budget(max_heap_allocs: 0)
+pub fn axe_total_damage(mode: u8, cut_radius: u8, total_voxels: u64) -> u32 {
+    match mode {
+        0u8 => 1u32, // VANILLA
+        2u8 => { // VOLUME
+            let logs: u64 = total_voxels / VOXELS_PER_LOG
+            if logs < 1u64 { 1u32 } else if logs > 256u64 { 256u32 } else { logs.to_u32() }
+        },
+        _ => { // THICKNESS
+            let r: u32 = cut_radius.to_u32()
+            if r < 1u32 { 1u32 } else { r }
+        },
+    }
+}
+
+/// Exact zero-gap, zero-Z-fight rule deciding whether a branch of radius `my_r` draws its
+/// `[8+my_r, 24-my_r]` sleeve toward an adjacent connectable of radius `nb_r` in direction `dir`.
+///
+/// - When `my_r < nb_r`, the sleeve terminates at `8 - my_r` inside the neighbor, strictly inside
+///   its `[8 - nb_r, 8 + nb_r]` core.
+/// - When `my_r == nb_r`, only the lower-coordinate side (`UP`, `SOUTH`, `EAST`) draws the sleeve,
+///   touching the neighbor's core face flush at `8 - my_r` with zero overlap.
+@budget(max_heap_allocs: 0)
+pub fn branch_conn_should_draw(my_r: u8, nb_r: u8, dir: u8) -> bool {
+    if my_r == 0u8 || my_r >= 8u8 || nb_r == 0u8 {
+        return false
+    }
+    if my_r < nb_r {
+        return true
+    }
+    if my_r == nb_r {
+        return dir == DIR_UP || dir == DIR_SOUTH || dir == DIR_EAST
+    }
+    false
+}
+
+/// Computes the inflated branch radius `clamp(sqrt(area_accum) + tapering, min_r, max_r)`.
+@budget(max_heap_allocs: 0)
+pub fn inflate_radius(area_accum: f32, tapering: f32, min_r: u8, species_max_r: u8, in_trunk: bool) -> (f32, u8) {
+    let cap_u8: u8 = if in_trunk {
+        species_max_r
+    } else if species_max_r < MAX_RADIUS_BASIC {
+        species_max_r
+    } else {
+        MAX_RADIUS_BASIC
+    }
+    let a: f32 = if area_accum > 0.0f32 && std.f32.is_finite(area_accum) { area_accum } else { 1.0f32 }
+    let raw: f32 = std.f32.sqrt(a) + tapering
+    let lo: f32 = min_r.to_f32()
+    let hi: f32 = cap_u8.to_f32()
+    let rf: f32 = clamp_f32(raw, lo, hi)
+    let ri: i32 = clamp_i32(std.f32.floor(rf).to_i32(), min_r.to_i32(), cap_u8.to_i32())
+    (rf, ri.to_u8())
+}
+
+/// Forward/backward `GrowSignal` matching upstream `GrowSignal.java`.
+@derive(Copy, Eq)
+pub struct GrowSignal {
+    /// Remaining growth energy.
+    pub energy: f32
+    /// Current travel direction (`0..=5`).
+    pub dir: u8
+    /// Default trunk direction (`DIR_UP`, or `DIR_DOWN` for aerial roots).
+    pub default_dir: u8
+    /// Number of direction turns taken since leaving root.
+    pub num_turns: i32
+    /// Number of blocks stepped since leaving root.
+    pub num_steps: i32
+    /// Species index (`SP_*`).
+    pub species: u8
+    /// Offset from `root_pos`.
+    pub delta: Pos3
+    /// Back-propagated floating-point radius.
+    pub radius: f32
+    /// True if growth succeeded.
+    pub success: bool
+    /// True if trunk expansion was blocked by an obstacle.
+    pub choked: bool
+}
+
+/// Creates a new `GrowSignal`.
+@budget(max_heap_allocs: 0)
+pub fn grow_signal_new(species: u8, energy: f32, default_dir: u8) -> GrowSignal {
+    GrowSignal {
+        energy,
+        dir: default_dir,
+        default_dir,
+        num_turns: 0i32,
+        num_steps: 0i32,
+        species,
+        delta: pos3(0i32, 0i32, 0i32),
+        radius: 0.0f32,
+        success: true,
+        choked: false,
+    }
+}
+
+/// Steps `sig` forward one block in `sig.dir`, consuming 1.0 energy.
+@budget(max_heap_allocs: 0)
+pub fn grow_signal_step(mut sig: GrowSignal) -> bool {
+    sig.num_steps += 1i32
+    sig.delta = pos_step(sig.delta, sig.dir)
+    sig.energy = sig.energy - 1.0f32
+    if sig.energy <= 0.0f32 {
+        sig.success = false
+    }
+    sig.success
+}
+
+/// Turns `sig` toward `target_dir`, incrementing `num_turns` when changed.
+@budget(max_heap_allocs: 0)
+pub fn grow_signal_turn(mut sig: GrowSignal, target_dir: u8) -> bool {
+    if sig.dir != target_dir {
+        sig.dir = target_dir
+        sig.num_turns += 1i32
+        return true
+    }
+    false
+}
+
+/// Adjusts a 6-direction probability map according to `species`'s `GrowthLogicKit`.
+@budget(max_heap_allocs: 0)
+pub fn apply_growth_logic_probs(
+    sp: SpeciesSpec,
+    sig: GrowSignal,
+    pos: Pos3,
+    root_pos: Pos3,
+    coord_xor: i32,
+    mut probs: [i32; 6],
+) {
+    let origin: u8 = dir_opp(sig.dir)
+    let in_trunk: bool = sig.num_turns == 0i32
+    let h: i32 = pos.y - root_pos.y
+    let ch: u64 = coord_hash(root_pos.x, root_pos.y, root_pos.z, coord_xor)
+
+    // Base rule: disallow going back and clamp DOWN on upward-growing trees.
+    if origin < 6u8 {
+        probs[origin.to_u64()] = 0i32
+    }
+    if sig.default_dir == DIR_UP {
+        probs[DIR_DOWN.to_u64()] = 0i32
+        let min_h: i32 = sp.lowest_branch_height
+        let allow_side: bool = !in_trunk || h >= min_h
+        if !allow_side {
+            probs[DIR_NORTH.to_u64()] = 0i32
+            probs[DIR_SOUTH.to_u64()] = 0i32
+            probs[DIR_WEST.to_u64()] = 0i32
+            probs[DIR_EAST.to_u64()] = 0i32
+        }
+        // Apply species upward bias (only when UP was reachable).
+        if probs[DIR_UP.to_u64()] > 0i32 {
+            let up_w: i32 = if in_trunk && h < min_h { 8i32 } else { sp.up_prob }
+            if up_w > 0i32 {
+                probs[DIR_UP.to_u64()] = probs[DIR_UP.to_u64()] + up_w
+            } else if !in_trunk {
+                probs[DIR_UP.to_u64()] = 0i32
+            }
+        }
+    }
+
+    match sp.growth_logic {
+        1u8 => { // GL_AZALEA: low leaning shrub-tree that spreads horizontally then arches up
+            if in_trunk && h <= 1i32 {
+                let lean: u64 = 2u64 + (ch & 3u64)
+                probs[lean] = probs[lean] + 3i32
+            } else if !in_trunk {
+                probs[DIR_UP.to_u64()] = if sig.num_turns < 2i32 { 2i32 } else { 0i32 }
+            }
+        },
+        2u8 => { // GL_CONIFER: alternate-height horizontal whorls, never climb after leaving trunk
+            if !in_trunk {
+                probs[DIR_UP.to_u64()] = 0i32
+                probs[DIR_DOWN.to_u64()] = 0i32
+                // Keep side branches radiating straight outward.
+                let d: u64 = 2u64
+                while d < 6u64 {
+                    if d != sig.dir.to_u64() {
+                        probs[d] = 0i32
+                    }
+                    d += 1u64
+                }
+            } else {
+                // Only sprout side whorls on every other vertical layer.
+                if (h & 1i32) != 0i32 && h >= sp.lowest_branch_height {
+                    probs[DIR_NORTH.to_u64()] = probs[DIR_NORTH.to_u64()] * 2i32
+                    probs[DIR_SOUTH.to_u64()] = probs[DIR_SOUTH.to_u64()] * 2i32
+                    probs[DIR_WEST.to_u64()] = probs[DIR_WEST.to_u64()] * 2i32
+                    probs[DIR_EAST.to_u64()] = probs[DIR_EAST.to_u64()] * 2i32
+                } else {
+                    probs[DIR_NORTH.to_u64()] = 0i32
+                    probs[DIR_SOUTH.to_u64()] = 0i32
+                    probs[DIR_WEST.to_u64()] = 0i32
+                    probs[DIR_EAST.to_u64()] = 0i32
+                }
+                probs[DIR_UP.to_u64()] = if probs[DIR_UP.to_u64()] > 0i32 { sp.up_prob + 4i32 } else { 0i32 }
+            }
+        },
+        3u8 => { // GL_DARK_OAK: strong vertical trunk, flat zig-zagging spreading canopy
+            if !in_trunk {
+                probs[DIR_UP.to_u64()] = 0i32
+                probs[DIR_DOWN.to_u64()] = 0i32
+                let sd: u64 = sig.dir.to_u64()
+                if sd < 6u64 {
+                    probs[sd] = (probs[sd] * 35i32) / 100i32
+                }
+            } else if h >= sp.lowest_branch_height {
+                probs[DIR_NORTH.to_u64()] = probs[DIR_NORTH.to_u64()] * 2i32
+                probs[DIR_SOUTH.to_u64()] = probs[DIR_SOUTH.to_u64()] * 2i32
+                probs[DIR_WEST.to_u64()] = probs[DIR_WEST.to_u64()] * 2i32
+                probs[DIR_EAST.to_u64()] = probs[DIR_EAST.to_u64()] * 2i32
+            }
+        },
+        4u8 => { // GL_JUNGLE: tall straight trunk, sparse lower limbs, wide crown above canopy_height
+            let canopy_h: i32 = if sp.logic_param_a > 1.0f32 { sp.logic_param_a.to_i32() } else { 14i32 }
+            if in_trunk && h < canopy_h {
+                let d: u64 = 2u64
+                while d < 6u64 {
+                    if probs[d] > 1i32 { probs[d] = 1i32 }
+                    d += 1u64
+                }
+                if probs[DIR_UP.to_u64()] > 0i32 {
+                    probs[DIR_UP.to_u64()] = probs[DIR_UP.to_u64()] + 6i32
+                }
+            } else if !in_trunk && sig.num_turns >= 2i32 {
+                probs[DIR_UP.to_u64()] = 0i32
+            }
+        },
+        5u8 => { // GL_MANGROVE_ROOTS: spread outward and downward toward soil
+            probs[DIR_UP.to_u64()] = 0i32
+            if probs[DIR_DOWN.to_u64()] > 0i32 {
+                probs[DIR_DOWN.to_u64()] = probs[DIR_DOWN.to_u64()] + 4i32
+            }
+        },
+        6u8 => { // GL_NETHER_FUNGUS: tall stem, then flat cap spokes
+            let min_cap: i32 = if sp.logic_param_a > 1.0f32 { sp.logic_param_a.to_i32() } else { 3i32 }
+            if !in_trunk {
+                probs[DIR_UP.to_u64()] = 0i32
+                probs[DIR_DOWN.to_u64()] = 0i32
+            } else if h < min_cap {
+                probs[DIR_NORTH.to_u64()] = 0i32
+                probs[DIR_SOUTH.to_u64()] = 0i32
+                probs[DIR_WEST.to_u64()] = 0i32
+                probs[DIR_EAST.to_u64()] = 0i32
+            }
+        },
+        _ => {
+            // Default: keep acacia/oak/birch/cherry branching graceful; avoid looping straight down.
+            if !in_trunk && sp.up_prob == 0i32 {
+                // Acacia: slight upward step on first turn, then flat umbrella.
+                if sig.num_turns == 1i32 && sig.delta.y < sp.lowest_branch_height + 2i32 {
+                    probs[DIR_UP.to_u64()] = 2i32
+                } else {
+                    probs[DIR_UP.to_u64()] = 0i32
+                }
+            }
+        },
+    }
+    if origin < 6u8 {
+        probs[origin.to_u64()] = 0i32
+    }
+}
+
+/// Adjusts `sig.energy` after turning out of the trunk (for example `ConiferLogic.energy_divisor`).
+@budget(max_heap_allocs: 0)
+pub fn apply_growth_logic_turn_energy(sp: SpeciesSpec, was_in_trunk: bool, new_dir: u8, mut sig: GrowSignal) {
+    if !was_in_trunk || new_dir == sig.default_dir {
+        return
+    }
+    if sp.growth_logic == GL_CONIFER {
+        let div: f32 = if sp.logic_param_a > 1.0f32 { sp.logic_param_a } else { 3.0f32 }
+        let lim: f32 = if sp.logic_param_b > 1.0f32 { sp.logic_param_b } else { 16.0f32 }
+        let e: f32 = sig.energy / div
+        sig.energy = if e > lim { lim } else { e }
+    } else if sp.growth_logic == GL_NETHER_FUNGUS {
+        if sig.energy > 4.0f32 {
+            sig.energy = 4.0f32
+        }
+    } else if sp.growth_logic == GL_JUNGLE {
+        sig.energy = sig.energy * 0.5f32
+    }
+}
+
+/// Selects a direction `0..=5` using weighted probabilities, or `DIR_NONE` if all weights are `<= 0`.
+@budget(max_heap_allocs: 0)
+pub fn select_dir_weighted(probs: [i32; 6], mut rng: Rng) -> u8 {
+    let total: i32 = 0i32
+    let i: u64 = 0u64
+    while i < 6u64 {
+        if probs[i] > 0i32 {
+            total += probs[i]
+        }
+        i += 1u64
+    }
+    if total <= 0i32 {
+        return DIR_NONE
+    }
+    let roll: i32 = rng_next_u32(mut rng, total.to_u32()).to_i32()
+    let acc: i32 = 0i32
+    i = 0u64
+    while i < 6u64 {
+        if probs[i] > 0i32 {
+            acc += probs[i]
+            if roll < acc {
+                return i.to_u8()
+            }
+        }
+        i += 1u64
+    }
+    DIR_NONE
+}
+
+// ---------------------------------------------------------------------------
+// Falling tree rigid-body rotation & physics
+// ---------------------------------------------------------------------------
+
+/// Gravity acceleration for falling trees (blocks/tick^2, matching `AnimationConstants.TREE_GRAVITY`).
+pub const TREE_GRAVITY: f64 = 0.04f64
+/// Degrees to radians factor.
+pub const DEG_TO_RAD: f64 = 0.017453292519943295f64
+
+/// Returns the unit horizontal rotation axis `(ax, az)` so `+Y` tilts toward `tool_dir`
+/// for positive right-handed rotation angles.
+@budget(max_heap_allocs: 0)
+pub fn fall_axis(tool_dir: u8) -> (f64, f64) {
+    let fx: f64 = dir_dx(tool_dir).to_f64()
+    let fz: f64 = dir_dz(tool_dir).to_f64()
+    if fx == 0.0f64 && fz == 0.0f64 {
+        return (1.0f64, 0.0f64) // default: fall south (+Z)
+    }
+    (fz, -fx)
+}
+
+/// Returns the unit quaternion `[qx, qy, qz, qw]` rotating by `angle_deg` toward `tool_dir`.
+@budget(max_heap_allocs: 0)
+pub fn fall_quat(tool_dir: u8, angle_deg: f32) -> [f32; 4] {
+    let (ax, az): (f64, f64) = fall_axis(tool_dir)
+    let half: f64 = angle_deg.to_f64() * DEG_TO_RAD * 0.5f64
+    let s: f64 = std.f64.sin(half)
+    let c: f64 = std.f64.cos(half)
+    [(ax * s).to_f32(), 0.0f32, (az * s).to_f32(), c.to_f32()]
+}
+
+/// Rotates pivot-relative vector `(vx, vy, vz)` by `angle_deg` toward `tool_dir` (Rodrigues' formula).
+@budget(max_heap_allocs: 0)
+pub fn fall_rotate_vec(tool_dir: u8, angle_deg: f32, vx: f64, vy: f64, vz: f64) -> (f64, f64, f64) {
+    let (u, w): (f64, f64) = fall_axis(tool_dir)
+    let rad: f64 = angle_deg.to_f64() * DEG_TO_RAD
+    let c: f64 = std.f64.cos(rad)
+    let s: f64 = std.f64.sin(rad)
+    let dot: f64 = u * vx + w * vz
+    let rx: f64 = u * dot * (1.0f64 - c) + vx * c + (-w * vy) * s
+    let ry: f64 = vy * c + (w * vx - u * vz) * s
+    let rz: f64 = w * dot * (1.0f64 - c) + vz * c + (u * vy) * s
+    (rx, ry, rz)
+}
+
+/// Computes damage dealt to a living entity struck by a falling tree of `vol_logs` at `fall_speed_deg`.
+@budget(max_heap_allocs: 0)
+pub fn falling_tree_damage(vol_logs: f32, fall_speed_deg: f32, mult: f64) -> f32 {
+    let spd: f32 = if fall_speed_deg < 0.0f32 { -fall_speed_deg } else { fall_speed_deg }
+    if spd < 1.0f32 || vol_logs <= 0.0f32 {
+        return 0.0f32
+    }
+    let raw: f64 = (vol_logs * spd * 0.25f32).to_f64() * clamp_f64(mult, 0.0f64, 100.0f64)
+    clamp_f32(raw.to_f32(), 0.0f32, 40.0f32)
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic 2D value noise & chunk-boundary-consistent PoissonDisc
+// ---------------------------------------------------------------------------
+
+/// One deterministic Poisson disc tree placement candidate.
+@derive(Copy, Eq)
+pub struct PoissonDisc {
+    /// World block X.
+    pub x: i32
+    /// World block Z.
+    pub z: i32
+    /// Canopy exclusion radius in blocks (`2..=8`).
+    pub radius: u8
+}
+
+@budget(max_heap_allocs: 0)
+@overflow(wrap)
+priv fn hash_2d(seed: u64, x: i32, z: i32) -> u64 {
+    let hx: u64 = x.to_u32().to_u64() * 0x9E37_79B1_85EB_CA87u64
+    let hz: u64 = z.to_u32().to_u64() * 0xC2B2_AE3D_27D4_EB4Fu64
+    mix64(seed ^ hx ^ hz)
+}
+
+/// Smooth deterministic 2D value noise in `[0.0, 1.0]` at world `(x, z)` with `scale` (e.g. `1/96`).
+@budget(max_heap_allocs: 0)
+pub fn value_noise_2d(seed: u64, x: i32, z: i32, inv_period: f32) -> f32 {
+    let fx: f32 = x.to_f32() * inv_period
+    let fz: f32 = z.to_f32() * inv_period
+    let ix: i32 = std.f32.floor(fx).to_i32()
+    let iz: i32 = std.f32.floor(fz).to_i32()
+    let tx: f32 = fx - ix.to_f32()
+    let tz: f32 = fz - iz.to_f32()
+    let ux: f32 = tx * tx * (3.0f32 - 2.0f32 * tx)
+    let uz: f32 = tz * tz * (3.0f32 - 2.0f32 * tz)
+    let v00: f32 = ((hash_2d(seed, ix, iz) >> 40u64).to_u32()).to_f32() / 16_777_216.0f32
+    let v10: f32 = ((hash_2d(seed, ix + 1i32, iz) >> 40u64).to_u32()).to_f32() / 16_777_216.0f32
+    let v01: f32 = ((hash_2d(seed, ix, iz + 1i32) >> 40u64).to_u32()).to_f32() / 16_777_216.0f32
+    let v11: f32 = ((hash_2d(seed, ix + 1i32, iz + 1i32) >> 40u64).to_u32()).to_f32() / 16_777_216.0f32
+    let a: f32 = v00 + (v10 - v00) * ux
+    let b: f32 = v01 + (v11 - v01) * ux
+    clamp_f32(a + (b - a) * uz, 0.0f32, 1.0f32)
+}
+
+@derive(Copy, Eq)
+priv struct PdCand {
+    pub x: i32
+    pub z: i32
+    pub r: u8
+    pub prio: u64
+    pub gx: i32
+    pub gz: i32
+}
+
+@budget(max_heap_allocs: 0)
+priv fn pd_candidate(seed: u64, gx: i32, gz: i32) -> PdCand {
+    let h: u64 = hash_2d(seed ^ 0x5044_4953_4330_3031u64, gx, gz)
+    let x: i32 = gx * 4i32 + (h & 3u64).to_i32()
+    let z: i32 = gz * 4i32 + ((h >> 2u64) & 3u64).to_i32()
+    let n: f32 = value_noise_2d(seed ^ 0x5241_4449_5553u64, x, z, 1.0f32 / 64.0f32)
+    // Radius in 2..=8 (weighted toward 3..6 like upstream BiomeRadiusCoordinator).
+    let r_i: i32 = clamp_i32(2i32 + std.f32.floor(n * 6.5f32).to_i32(), 2i32, 8i32)
+    let prio: u64 = mix64(h ^ 0xA5A5_5A5A_1234_5678u64)
+    PdCand { x, z, r: r_i.to_u8(), prio, gx, gz }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn pd_higher(a: PdCand, b: PdCand) -> bool {
+    if a.prio != b.prio { return a.prio > b.prio }
+    if a.gx != b.gx { return a.gx > b.gx }
+    a.gz > b.gz
+}
+
+@budget(max_heap_allocs: 0)
+priv fn pd_overlaps(a: PdCand, b: PdCand) -> bool {
+    let dx: i64 = (a.x - b.x).to_i64()
+    let dz: i64 = (a.z - b.z).to_i64()
+    let mr: i64 = (a.r.to_i32() + b.r.to_i32()).to_i64()
+    dx * dx + dz * dz < mr * mr
+}
+
+@budget(max_heap_allocs: 0)
+priv fn pd_wins_round1(seed: u64, c: PdCand) -> bool {
+    // Max r_a + r_b = 16 = 4 cells of size 4.
+    let dz: i32 = -4i32
+    while dz <= 4i32 {
+        let dx: i32 = -4i32
+        while dx <= 4i32 {
+            if dx != 0i32 || dz != 0i32 {
+                let o: PdCand = pd_candidate(seed, c.gx + dx, c.gz + dz)
+                if pd_higher(o, c) && pd_overlaps(c, o) {
+                    return false
+                }
+            }
+            dx += 1i32
+        }
+        dz += 1i32
+    }
+    true
+}
+
+/// Generates deterministic, chunk-order-independent Poisson discs inside chunk `(cx, cz)`
+/// using 2-round Luby MIS over 4x4-block cells. Guarantees `dist(a, b) >= a.radius + b.radius`
+/// for every pair of returned discs, including across arbitrary chunk boundaries.
+/// Writes up to `out.len()` discs (at most 16 per chunk) and returns the count.
+@budget(max_heap_allocs: 0)
+pub fn poisson_discs_for_chunk(seed: u64, cx: i32, cz: i32, mut out: [PoissonDisc]) -> u64 {
+    let base_gx: i32 = cx * 4i32
+    let base_gz: i32 = cz * 4i32
+    // Precompute round-1 winners on the 12x12 window [-4..=7] x [-4..=7].
+    let r1: [u8; 144] = [0u8; 144]
+    let wz: i32 = 0i32
+    while wz < 12i32 {
+        let wx: i32 = 0i32
+        while wx < 12i32 {
+            let c: PdCand = pd_candidate(seed, base_gx + wx - 4i32, base_gz + wz - 4i32)
+            if pd_wins_round1(seed, c) {
+                r1[(wz * 12i32 + wx).to_u64()] = 1u8
+            }
+            wx += 1i32
+        }
+        wz += 1i32
+    }
+
+    // Mark round-2 survivors: a cell in [0..3]x[0..3] (window [4..7]x[4..7]) is accepted if
+    // it won round 1, OR it does not overlap any round-1 winner and beats every overlapping
+    // non-eliminated neighbor in round 2 (a neighbor is eliminated iff it overlaps a round-1 winner).
+    let count: u64 = 0u64
+    let lz: i32 = 0i32
+    while lz < 4i32 {
+        let lx: i32 = 0i32
+        while lx < 4i32 {
+            let wx: i32 = lx + 4i32
+            let wz_i: i32 = lz + 4i32
+            let c: PdCand = pd_candidate(seed, base_gx + lx, base_gz + lz)
+            let accept: bool = r1[(wz_i * 12i32 + wx).to_u64()] == 1u8
+            if !accept {
+                // Check if `c` overlaps any round-1 winner in [-4..=4].
+                let blocked: bool = false
+                let dz: i32 = -4i32
+                while dz <= 4i32 && !blocked {
+                    let dx: i32 = -4i32
+                    while dx <= 4i32 && !blocked {
+                        if dx != 0i32 || dz != 0i32 {
+                            let o: PdCand = pd_candidate(seed, c.gx + dx, c.gz + dz)
+                            if pd_overlaps(c, o) {
+                                let n_idx: u64 = ((wz_i + dz) * 12i32 + (wx + dx)).to_u64()
+                                if r1[n_idx] == 1u8 {
+                                    blocked = true
+                                } else if pd_higher(o, c) {
+                                    // Check whether `o` itself is killed by a round-1 winner.
+                                    let o_killed: bool = false
+                                    let oz: i32 = -4i32
+                                    while oz <= 4i32 && !o_killed {
+                                        let ox: i32 = -4i32
+                                        while ox <= 4i32 && !o_killed {
+                                            if ox != 0i32 || oz != 0i32 {
+                                                let q: PdCand = pd_candidate(seed, o.gx + ox, o.gz + oz)
+                                                if pd_overlaps(o, q) {
+                                                    let qwx: i32 = wx + dx + ox
+                                                    let qwz: i32 = wz_i + dz + oz
+                                                    let q_r1: bool = if qwx >= 0i32 && qwx < 12i32 && qwz >= 0i32 && qwz < 12i32 {
+                                                        r1[(qwz * 12i32 + qwx).to_u64()] == 1u8
+                                                    } else {
+                                                        pd_wins_round1(seed, q)
+                                                    }
+                                                    if q_r1 {
+                                                        o_killed = true
+                                                    }
+                                                }
+                                            }
+                                            ox += 1i32
+                                        }
+                                        oz += 1i32
+                                    }
+                                    if !o_killed {
+                                        blocked = true
+                                    }
+                                }
+                            }
+                        }
+                        dx += 1i32
+                    }
+                    dz += 1i32
+                }
+                accept = !blocked
+            }
+            if accept && count < out.len() {
+                out[count] = PoissonDisc { x: c.x, z: c.z, radius: c.r }
+                count += 1u64
+            }
+            lx += 1i32
+        }
+        lz += 1i32
+    }
+    count
+}
+
+// ---------------------------------------------------------------------------
+// BiomeDatabase (matching upstream trees/dynamictrees/world_gen/default.json)
+// ---------------------------------------------------------------------------
+
+/// Biome worldgen profile matching upstream `world_gen/default.json`.
+@derive(Copy, Eq)
+pub struct BiomeProfile {
+    /// Up to 3 weighted species (`IDX_NONE` = unused).
+    pub sp: [u8; 3]
+    /// Corresponding integer weights.
+    pub wt: [u16; 3]
+    /// Spawn chance per Poisson disc (`0.0..=1.0`).
+    pub chance: f32
+    /// Density multiplier applied to `noise()`.
+    pub density_mul: f32
+    /// Density offset added after `noise() * density_mul`.
+    pub density_add: f32
+    /// Forestness (`0.0..=1.0`) for `seedOnlyForest`.
+    pub forestness: f32
+    /// Bee-nest spawn probability (`0.0..=1.0`).
+    pub bee_chance: f32
+    /// True for `minecraft:lush_caves` (cave-rooted azalea).
+    pub is_lush_cave: bool
+    /// True for nether forest biomes (subterranean ground finder).
+    pub is_nether: bool
+}
+
+/// Returns an empty (no-tree) `BiomeProfile`.
+@budget(max_heap_allocs: 0)
+pub fn biome_profile_empty() -> BiomeProfile {
+    BiomeProfile {
+        sp: [IDX_NONE, IDX_NONE, IDX_NONE],
+        wt: [0u16, 0u16, 0u16],
+        chance: 0.0f32,
+        density_mul: 0.0f32,
+        density_add: 0.0f32,
+        forestness: 0.0f32,
+        bee_chance: 0.0f32,
+        is_lush_cave: false,
+        is_nether: false,
+    }
+}
+
+/// Classifies a canonical Minecraft biome ID into its upstream `world_gen/default.json` profile.
+pub fn biome_profile_for_id(id: str) -> BiomeProfile {
+    let e: BiomeProfile = biome_profile_empty()
+    if id == "minecraft:forest" {
+        return BiomeProfile { sp: [SP_OAK, SP_BIRCH, IDX_NONE], wt: [4u16, 1u16, 0u16], chance: 1.0f32, density_mul: 1.0f32, forestness: 1.0f32, bee_chance: 0.002f32, ..e }
+    }
+    if id == "minecraft:flower_forest" {
+        return BiomeProfile { sp: [SP_OAK, SP_BIRCH, IDX_NONE], wt: [4u16, 1u16, 0u16], chance: 1.0f32, density_mul: 0.6f32, forestness: 1.0f32, bee_chance: 0.02f32, ..e }
+    }
+    if id == "minecraft:birch_forest" {
+        return BiomeProfile { sp: [SP_BIRCH, IDX_NONE, IDX_NONE], wt: [1u16, 0u16, 0u16], chance: 1.0f32, density_mul: 1.0f32, forestness: 1.0f32, bee_chance: 0.002f32, ..e }
+    }
+    if id == "minecraft:old_growth_birch_forest" {
+        return BiomeProfile { sp: [SP_TALL_BIRCH, IDX_NONE, IDX_NONE], wt: [1u16, 0u16, 0u16], chance: 1.0f32, density_mul: 1.0f32, forestness: 1.0f32, bee_chance: 0.002f32, ..e }
+    }
+    if id == "minecraft:dark_forest" {
+        return BiomeProfile { sp: [SP_DARK_OAK, IDX_NONE, IDX_NONE], wt: [1u16, 0u16, 0u16], chance: 1.0f32, density_mul: 0.34f32, density_add: 0.45f32, forestness: 1.0f32, ..e }
+    }
+    if id == "minecraft:pale_garden" {
+        return BiomeProfile { sp: [SP_PALE_OAK, IDX_NONE, IDX_NONE], wt: [1u16, 0u16, 0u16], chance: 1.0f32, density_mul: 0.34f32, density_add: 0.45f32, forestness: 1.0f32, ..e }
+    }
+    if id == "minecraft:cherry_grove" {
+        return BiomeProfile { sp: [SP_CHERRY, IDX_NONE, IDX_NONE], wt: [1u16, 0u16, 0u16], chance: 1.0f32, density_mul: 0.3f32, density_add: 0.25f32, forestness: 0.8f32, bee_chance: 0.05f32, ..e }
+    }
+    if id == "minecraft:swamp" {
+        return BiomeProfile { sp: [SP_SWAMP_OAK, IDX_NONE, IDX_NONE], wt: [1u16, 0u16, 0u16], chance: 0.75f32, density_mul: 0.2f32, density_add: 0.2f32, forestness: 0.5f32, ..e }
+    }
+    if id == "minecraft:mangrove_swamp" {
+        return BiomeProfile { sp: [SP_MANGROVE, IDX_NONE, IDX_NONE], wt: [1u16, 0u16, 0u16], chance: 1.0f32, density_mul: 0.0f32, density_add: 1.0f32, forestness: 1.0f32, bee_chance: 0.02f32, ..e }
+    }
+    if id == "minecraft:savanna" || id == "minecraft:savanna_plateau" || id == "minecraft:windswept_savanna" {
+        return BiomeProfile { sp: [SP_ACACIA, IDX_NONE, IDX_NONE], wt: [1u16, 0u16, 0u16], chance: 0.25f32, density_mul: 0.1f32, density_add: 0.15f32, forestness: 0.1f32, ..e }
+    }
+    if id == "minecraft:jungle" || id == "minecraft:bamboo_jungle" {
+        return BiomeProfile { sp: [SP_JUNGLE, SP_MEGA_JUNGLE, SP_COCOA], wt: [15u16, 3u16, 1u16], chance: 0.9f32, density_mul: 2.0f32, forestness: 1.0f32, ..e }
+    }
+    if id == "minecraft:sparse_jungle" {
+        return BiomeProfile { sp: [SP_JUNGLE, SP_JUNGLE_UNDERGROWTH, SP_COCOA], wt: [6u16, 4u16, 1u16], chance: 0.5f32, density_mul: 0.2f32, density_add: 0.15f32, forestness: 0.4f32, ..e }
+    }
+    if id == "minecraft:taiga" || id == "minecraft:snowy_taiga" || id == "minecraft:grove" {
+        return BiomeProfile { sp: [SP_SPRUCE, IDX_NONE, IDX_NONE], wt: [1u16, 0u16, 0u16], chance: 1.0f32, density_mul: 1.0f32, forestness: 1.0f32, ..e }
+    }
+    if id == "minecraft:old_growth_pine_taiga" || id == "minecraft:old_growth_spruce_taiga" {
+        return BiomeProfile { sp: [SP_SPRUCE, SP_MEGA_SPRUCE, IDX_NONE], wt: [2u16, 1u16, 0u16], chance: 1.0f32, density_mul: 1.0f32, forestness: 1.0f32, ..e }
+    }
+    if id == "minecraft:windswept_forest" {
+        return BiomeProfile { sp: [SP_OAK, SP_SPRUCE, IDX_NONE], wt: [1u16, 1u16, 0u16], chance: 0.6f32, density_mul: 0.7f32, forestness: 0.8f32, ..e }
+    }
+    if id == "minecraft:plains" || id == "minecraft:sunflower_plains" {
+        return BiomeProfile { sp: [SP_OAK, SP_APPLE_OAK, IDX_NONE], wt: [24u16, 1u16, 0u16], chance: 0.03f32, density_mul: 0.0f32, density_add: 1.0f32, forestness: 0.0f32, bee_chance: 0.05f32, ..e }
+    }
+    if id == "minecraft:snowy_plains" {
+        return BiomeProfile { sp: [SP_SPRUCE, IDX_NONE, IDX_NONE], wt: [1u16, 0u16, 0u16], chance: 0.04f32, density_mul: 0.0f32, density_add: 1.0f32, ..e }
+    }
+    if id == "minecraft:meadow" {
+        return BiomeProfile { sp: [SP_OAK, SP_TALL_BIRCH, IDX_NONE], wt: [1u16, 1u16, 0u16], chance: 0.04f32, density_mul: 0.1f32, density_add: 0.5f32, bee_chance: 1.0f32, ..e }
+    }
+    if id == "minecraft:wooded_badlands" {
+        return BiomeProfile { sp: [SP_OAK, IDX_NONE, IDX_NONE], wt: [1u16, 0u16, 0u16], chance: 0.7f32, density_mul: 0.5f32, forestness: 0.3f32, ..e }
+    }
+    if id == "minecraft:lush_caves" {
+        return BiomeProfile { sp: [SP_AZALEA, IDX_NONE, IDX_NONE], wt: [1u16, 0u16, 0u16], chance: 1.0f32, density_mul: 0.5f32, is_lush_cave: true, ..e }
+    }
+    if id == "minecraft:crimson_forest" {
+        return BiomeProfile { sp: [SP_CRIMSON, SP_MEGA_CRIMSON, IDX_NONE], wt: [4u16, 1u16, 0u16], chance: 0.4f32, density_mul: 2.0f32, density_add: 0.3f32, forestness: 1.0f32, is_nether: true, ..e }
+    }
+    if id == "minecraft:warped_forest" {
+        return BiomeProfile { sp: [SP_WARPED, SP_MEGA_WARPED, IDX_NONE], wt: [4u16, 1u16, 0u16], chance: 0.4f32, density_mul: 2.0f32, density_add: 0.3f32, forestness: 1.0f32, is_nether: true, ..e }
+    }
+    e
+}
+
+/// Picks a weighted species from `prof`, or `IDX_NONE`.
+@budget(max_heap_allocs: 0)
+pub fn biome_pick_species(prof: BiomeProfile, mut rng: Rng) -> u8 {
+    let total: u32 = prof.wt[0u64].to_u32() + prof.wt[1u64].to_u32() + prof.wt[2u64].to_u32()
+    if total == 0u32 {
+        return IDX_NONE
+    }
+    let roll: u32 = rng_next_u32(mut rng, total)
+    let acc: u32 = 0u32
+    let i: u64 = 0u64
+    while i < 3u64 {
+        acc += prof.wt[i].to_u32()
+        if roll < acc {
+            return prof.sp[i]
+        }
+        i += 1u64
+    }
+    prof.sp[0u64]
+}
+
+// ---------------------------------------------------------------------------
+// Compact `StateTag` (decoded once per `state_id` and cached in `StateCache`)
+// ---------------------------------------------------------------------------
+
+/// `StateTag.kind`: air / cave_air / void_air.
+pub const SK_AIR: u8 = 0u8
+/// `StateTag.kind`: other solid/unrecognized block.
+pub const SK_OTHER: u8 = 1u8
+/// `StateTag.kind`: replaceable foliage/snow/vine/grass.
+pub const SK_REPLACEABLE: u8 = 2u8
+/// `StateTag.kind`: vanilla water (`val == 1` if source `level=0`).
+pub const SK_WATER: u8 = 3u8
+/// `StateTag.kind`: vanilla soil (`idx` = `rooty_*` index, `aux` = low byte of `soil_mask`, `mask` = high byte).
+pub const SK_VANILLA_SOIL: u8 = 4u8
+/// `StateTag.kind`: `dynamictrees:*_branch` (`idx` = family, `val` = radius, `aux` = variant `0=norm,1=strip,2=resin,3=heart`, `mask` = 6-dir conn bits, `flags` bit0=waterlogged, bit1=hidden, bits2..3=heart_state).
+pub const SK_BRANCH: u8 = 5u8
+/// `StateTag.kind`: `dynamictrees:*_leaves` / `*_wart` (`idx` = leaves idx, `val` = hydro `1..7`, `flags` bit0=waterlogged, bit1=persistent).
+pub const SK_LEAVES: u8 = 6u8
+/// `StateTag.kind`: `dynamictrees:*_sapling` (`idx` = sapling idx `0..19`).
+pub const SK_SAPLING: u8 = 7u8
+/// `StateTag.kind`: `dynamictrees:rooty_*` (`idx` = soil idx `0..29`, `val` = fertility `0..15`, `aux` = radius for aerial roots, `flags` bit0=waterlogged, bit1=is_variant).
+pub const SK_ROOTY: u8 = 8u8
+/// `StateTag.kind`: `dynamictrees:*_root` (`idx` = family, `val` = radius, `mask` = 4-bit N/S/W/E).
+pub const SK_SURFACE_ROOT: u8 = 9u8
+/// `StateTag.kind`: `dynamictrees:mangrove_roots` / `mossy_mangrove_roots` (`idx` = `0` or `1` mossy, `val` = radius, `aux` = layer `0=exp,1=fill,2=cov`, `mask` = 6-dir).
+pub const SK_AERIAL_ROOT: u8 = 10u8
+/// `StateTag.kind`: `dynamictrees:trunk_shell` (`idx` = `core_dir` `0..7`, `val` = `core_radius` `9..24`).
+pub const SK_TRUNK_SHELL: u8 = 11u8
+/// `StateTag.kind`: `dynamictrees:apple` (`val` = age `0..3`).
+pub const SK_APPLE: u8 = 12u8
+/// `StateTag.kind`: `dynamictrees:cocoa` (`val` = age `0..2`, `aux` = facing `2..5`, `mask` = radius_offset `4..8`).
+pub const SK_COCOA: u8 = 13u8
+/// `StateTag.kind`: `dynamictrees:potted_sapling` (`idx` = sapling idx `0..19`).
+pub const SK_POTTED: u8 = 14u8
+/// `StateTag.kind`: empty `minecraft:flower_pot`.
+pub const SK_FLOWER_POT: u8 = 15u8
+/// `StateTag.kind`: branch connectable (`minecraft:bee_nest` `idx=0`, `minecraft:shroomlight` `idx=1`).
+pub const SK_CONNECTABLE: u8 = 16u8
+
+/// Compact 8-byte decoded `BlockState` descriptor.
+@derive(Copy, Eq)
+pub struct StateTag {
+    /// `SK_*` discriminant.
+    pub kind: u8
+    /// Family / leaves / sapling / soil / core_dir index.
+    pub idx: u8
+    /// Radius / hydro / fertility / age / core_radius.
+    pub val: u8
+    /// Variant / layer / facing / aerial radius / soil_mask low byte.
+    pub aux: u8
+    /// Connection mask / radius_offset / soil_mask high byte.
+    pub mask: u8
+    /// Bit 0 = waterlogged, bit 1 = persistent / is_variant / hidden, bits 2..3 = creaking_heart_state.
+    pub flags: u8
+}
+
+/// Returns the `SK_AIR` `StateTag`.
+@budget(max_heap_allocs: 0)
+pub fn state_tag_air() -> StateTag {
+    StateTag { kind: SK_AIR, idx: 0u8, val: 0u8, aux: 0u8, mask: 0u8, flags: 0u8 }
+}
+
+/// Returns the `SK_OTHER` `StateTag`.
+@budget(max_heap_allocs: 0)
+pub fn state_tag_other() -> StateTag {
+    StateTag { kind: SK_OTHER, idx: 0u8, val: 0u8, aux: 0u8, mask: 0u8, flags: 0u8 }
+}
+
+/// Extracts `soil_mask` from a `SK_VANILLA_SOIL` or `SK_ROOTY` or `SK_WATER` tag.
+@budget(max_heap_allocs: 0)
+pub fn state_tag_soil_mask(t: StateTag) -> u16 {
+    if t.kind == SK_VANILLA_SOIL {
+        return t.aux.to_u16() | (t.mask.to_u16() << 8u16)
+    }
+    if t.kind == SK_ROOTY {
+        return soil_spec(t.idx).mask
+    }
+    if t.kind == SK_WATER && t.val == 1u8 {
+        return SOIL_WATER
+    }
+    0u16
+}
+
+/// Returns `true` if `t` is air, replaceable foliage, or water.
+@budget(max_heap_allocs: 0)
+pub fn state_tag_is_free(t: StateTag) -> bool {
+    t.kind == SK_AIR || t.kind == SK_REPLACEABLE || t.kind == SK_WATER
+}
+
+/// Returns the effective connection radius offered by neighbor `t` to a branch of `fam` looking in `dir`.
+@budget(max_heap_allocs: 0)
+pub fn state_tag_conn_radius(t: StateTag, fam: u8, dir: u8) -> u8 {
+    if t.kind == SK_BRANCH && t.idx == fam {
+        return t.val
+    }
+    if t.kind == SK_ROOTY && dir == DIR_DOWN {
+        if t.idx == SOIL_IDX_AERIAL_ROOTS { return if t.aux > 0u8 { t.aux } else { 4u8 } }
+        return 8u8
+    }
+    if t.kind == SK_CONNECTABLE && dir == DIR_DOWN {
+        return 8u8
+    }
+    if t.kind == SK_AERIAL_ROOT && fam == FAM_MANGROVE && dir == DIR_DOWN {
+        return t.val
+    }
+    0u8
+}
+
+priv fn parse_prop_val(props: str, key: str) -> str {
+    let n: u64 = props.len()
+    let i: u64 = 0u64
+    while i < n {
+        let eq: u64 = i
+        while eq < n && props.byte(eq) != '=' && props.byte(eq) != ',' {
+            eq += 1u64
+        }
+        let end: u64 = eq
+        while end < n && props.byte(end) != ',' {
+            end += 1u64
+        }
+        if eq < end && props[i..eq] == key {
+            return props[(eq + 1u64)..end].clone()
+        }
+        i = end + 1u64
+    }
+    "".clone()
+}
+
+priv fn parse_prop_u8(props: str, key: str, def: u8) -> u8 {
+    let v: str = parse_prop_val(props, key)
+    if v.is_empty() { return def }
+    let n: u64 = std.num.parse_u64(v) ?? def.to_u64()
+    if n > 255u64 { 255u8 } else { n.to_u8() }
+}
+
+priv fn parse_prop_bool(props: str, key: str) -> bool {
+    parse_prop_val(props, key) == "true"
+}
+
+priv fn parse_conn6(props: str) -> u8 {
+    let m: u8 = 0u8
+    if parse_prop_bool(props, "down") { m = m | 1u8 }
+    if parse_prop_bool(props, "up") { m = m | 2u8 }
+    if parse_prop_bool(props, "north") { m = m | 4u8 }
+    if parse_prop_bool(props, "south") { m = m | 8u8 }
+    if parse_prop_bool(props, "west") { m = m | 16u8 }
+    if parse_prop_bool(props, "east") { m = m | 32u8 }
+    m
+}
+
+/// Parses a canonical `ns:path` or `ns:path[k=v,...]` string into a `StateTag`.
+pub fn parse_state_tag(full: str) -> StateTag {
+    if full.is_empty() {
+        return state_tag_air()
+    }
+    let br: u64 = full.find("[") ?? full.len()
+    let base: str = full[0u64..br].clone()
+    let props: str = if br + 1u64 < full.len() && full.byte(full.len() - 1u64) == ']' {
+        full[(br + 1u64)..(full.len() - 1u64)].clone()
+    } else {
+        "".clone()
+    }
+
+    if base == "minecraft:air" || base == "minecraft:cave_air" || base == "minecraft:void_air" {
+        return state_tag_air()
+    }
+    if base == "minecraft:water" {
+        let lvl: u8 = parse_prop_u8(props, "level", 0u8)
+        return StateTag { kind: SK_WATER, idx: SOIL_IDX_WATER, val: if lvl == 0u8 { 1u8 } else { 0u8 }, aux: 0u8, mask: 0u8, flags: 0u8 }
+    }
+    if base == "minecraft:flower_pot" {
+        return StateTag { kind: SK_FLOWER_POT, idx: 0u8, val: 0u8, aux: 0u8, mask: 0u8, flags: 0u8 }
+    }
+    if base == "minecraft:bee_nest" {
+        return StateTag { kind: SK_CONNECTABLE, idx: 0u8, val: 8u8, aux: 0u8, mask: 0u8, flags: 0u8 }
+    }
+    if base == "minecraft:shroomlight" {
+        return StateTag { kind: SK_CONNECTABLE, idx: 1u8, val: 8u8, aux: 0u8, mask: 0u8, flags: 0u8 }
+    }
+
+    if base.starts_with("dynamictrees:") {
+        let p: str = base[13u64..base.len()].clone()
+        let wl: u8 = if parse_prop_bool(props, "waterlogged") { 1u8 } else { 0u8 }
+        if p == "trunk_shell" {
+            let cd: u8 = surround_from_name(parse_prop_val(props, "core_dir"))
+            let cr: u8 = parse_prop_u8(props, "core_radius", 9u8)
+            return StateTag { kind: SK_TRUNK_SHELL, idx: cd, val: cr, aux: 0u8, mask: 0u8, flags: wl }
+        }
+        if p == "apple" {
+            return StateTag { kind: SK_APPLE, idx: 0u8, val: parse_prop_u8(props, "age", 0u8), aux: 0u8, mask: 0u8, flags: 0u8 }
+        }
+        if p == "cocoa" {
+            let fv: str = parse_prop_val(props, "facing")
+            let fd: u8 = if fv == "south" { DIR_SOUTH } else if fv == "west" { DIR_WEST } else if fv == "east" { DIR_EAST } else { DIR_NORTH }
+            return StateTag { kind: SK_COCOA, idx: 0u8, val: parse_prop_u8(props, "age", 0u8), aux: fd, mask: parse_prop_u8(props, "radius_offset", 8u8), flags: 0u8 }
+        }
+        if p == "potted_sapling" {
+            let sp_i: u8 = species_from_id(parse_prop_val(props, "species"))
+            let sap_i: u8 = if sp_i != IDX_NONE { species_spec(sp_i).sapling_idx } else { 14u8 }
+            return StateTag { kind: SK_POTTED, idx: if sap_i == IDX_NONE { 14u8 } else { sap_i }, val: 0u8, aux: 0u8, mask: 0u8, flags: 0u8 }
+        }
+        if p == "mangrove_roots" || p == "mossy_mangrove_roots" {
+            let lv_s: str = parse_prop_val(props, "layer")
+            let ly: u8 = if lv_s == "filled" { 1u8 } else if lv_s == "covered" { 2u8 } else { 0u8 }
+            return StateTag { kind: SK_AERIAL_ROOT, idx: if p == "mossy_mangrove_roots" { 1u8 } else { 0u8 }, val: parse_prop_u8(props, "radius", 1u8), aux: ly, mask: parse_conn6(props), flags: wl }
+        }
+        if p == "resin_pale_oak_branch" {
+            return StateTag { kind: SK_BRANCH, idx: FAM_PALE_OAK, val: parse_prop_u8(props, "radius", 1u8), aux: 2u8, mask: parse_conn6(props), flags: wl }
+        }
+        if p == "pale_oak_creaking_heart_branch" {
+            let hid: u8 = if parse_prop_bool(props, "hidden") { 2u8 } else { 0u8 }
+            let cs: str = parse_prop_val(props, "creaking_heart_state")
+            let cv: u8 = if cs == "uprooted" { 0u8 } else if cs == "awake" { 2u8 } else { 1u8 }
+            return StateTag { kind: SK_BRANCH, idx: FAM_PALE_OAK, val: parse_prop_u8(props, "radius", 1u8), aux: 3u8, mask: parse_conn6(props), flags: wl | hid | (cv << 2u8) }
+        }
+        if p.starts_with("rooty_") {
+            let ri: u8 = 0u8
+            while ri < SOIL_COUNT {
+                if soil_block_path(ri) == p {
+                    let iv: u8 = if parse_prop_bool(props, "is_variant") { 2u8 } else { 0u8 }
+                    let ar: u8 = if ri == SOIL_IDX_AERIAL_ROOTS { parse_prop_u8(props, "radius", 4u8) } else { 0u8 }
+                    return StateTag { kind: SK_ROOTY, idx: ri, val: parse_prop_u8(props, "fertility", 0u8), aux: ar, mask: 0u8, flags: wl | iv }
+                }
+                ri += 1u8
+            }
+        }
+        if p.ends_with("_branch") {
+            let stripped: bool = p.starts_with("stripped_")
+            let stem_start: u64 = if stripped { 9u64 } else { 0u64 }
+            let stem: str = p[stem_start..(p.len() - 7u64)].clone()
+            let fi: u8 = 0u8
+            while fi < FAMILY_COUNT {
+                if family_name(fi) == stem {
+                    return StateTag { kind: SK_BRANCH, idx: fi, val: parse_prop_u8(props, "radius", 1u8), aux: if stripped { 1u8 } else { 0u8 }, mask: parse_conn6(props), flags: wl }
+                }
+                fi += 1u8
+            }
+        }
+        if p.ends_with("_root") {
+            let stem: str = p[0u64..(p.len() - 5u64)].clone()
+            let fi: u8 = if stem == "dark_oak" { FAM_DARK_OAK } else if stem == "jungle" { FAM_JUNGLE } else if stem == "pale_oak" { FAM_PALE_OAK } else { IDX_NONE }
+            if fi != IDX_NONE {
+                let hm: u8 = (parse_conn6(props) >> 2u8) & 15u8
+                return StateTag { kind: SK_SURFACE_ROOT, idx: fi, val: parse_prop_u8(props, "radius", 1u8), aux: 0u8, mask: hm, flags: wl }
+            }
+        }
+        if p.ends_with("_sapling") {
+            let si: u8 = 0u8
+            while si < SAPLING_COUNT {
+                if sapling_block_path(si) == p {
+                    return StateTag { kind: SK_SAPLING, idx: si, val: 0u8, aux: 0u8, mask: 0u8, flags: 0u8 }
+                }
+                si += 1u8
+            }
+        }
+        let li: u8 = 0u8
+        while li < LEAVES_BLOCK_COUNT {
+            if leaves_block_path(li) == p {
+                let pe: u8 = if parse_prop_bool(props, "persistent") { 2u8 } else { 0u8 }
+                return StateTag { kind: SK_LEAVES, idx: li, val: parse_prop_u8(props, "distance", 4u8), aux: 0u8, mask: 0u8, flags: wl | pe }
+            }
+            li += 1u8
+        }
+        return state_tag_other()
+    }
+
+    // Vanilla soil check
+    let (sidx, smask): (u8, u16) = vanilla_soil_lookup(base)
+    if sidx != IDX_NONE {
+        return StateTag { kind: SK_VANILLA_SOIL, idx: sidx, val: 0u8, aux: (smask & 0xFFu16).to_u8(), mask: (smask >> 8u16).to_u8(), flags: 0u8 }
+    }
+
+    // Common replaceable ground foliage / snow
+    if base == "minecraft:short_grass" || base == "minecraft:tall_grass" || base == "minecraft:fern"
+        || base == "minecraft:large_fern" || base == "minecraft:dead_bush" || base == "minecraft:snow"
+        || base == "minecraft:vine" || base == "minecraft:dandelion" || base == "minecraft:poppy"
+        || base == "minecraft:leaf_litter" || base == "minecraft:pink_petals" || base == "minecraft:wildflowers"
+        || base == "minecraft:crimson_roots" || base == "minecraft:warped_roots" || base == "minecraft:nether_sprouts"
+        || base == "minecraft:weeping_vines" || base == "minecraft:weeping_vines_plant"
+        || base == "minecraft:pale_hanging_moss" || base == "minecraft:hanging_roots"
+        || base == "minecraft:bush" || base == "minecraft:short_dry_grass" || base == "minecraft:tall_dry_grass"
+    {
+        return StateTag { kind: SK_REPLACEABLE, idx: 0u8, val: 0u8, aux: 0u8, mask: 0u8, flags: 0u8 }
+    }
+    state_tag_other()
+}
+
+priv fn bstr(v: bool) -> str {
+    if v { "true" } else { "false" }
+}
+
+/// Formats a canonical branch `BlockState` string for `WorldRead.block_state_id`.
+pub fn format_branch_state(fam: u8, variant: u8, radius: u8, conn_mask: u8, waterlogged: bool, heart_flags: u8) -> str {
+    let max_r: u8 = family_spec(fam).max_radius
+    let r: u8 = if radius < 1u8 { 1u8 } else if radius > max_r { max_r } else { radius }
+    let wl: bool = waterlogged && r <= MAX_RADIUS_WATERLOG
+    let d: str = bstr((conn_mask & 1u8) != 0u8)
+    let u: str = bstr((conn_mask & 2u8) != 0u8)
+    if variant == 3u8 && fam == FAM_PALE_OAK {
+        let hid: str = bstr((heart_flags & 2u8) != 0u8)
+        let cv: u8 = (heart_flags >> 2u8) & 3u8
+        let cs: str = if cv == 0u8 { "uprooted" } else if cv == 2u8 { "awake" } else { "dormant" }
+        return "dynamictrees:pale_oak_creaking_heart_branch[creaking_heart_state=${cs},down=${d},hidden=${hid},radius=${r},up=${u},waterlogged=${bstr(wl)}]"
+    }
+    let n: str = bstr((conn_mask & 4u8) != 0u8)
+    let s: str = bstr((conn_mask & 8u8) != 0u8)
+    let w: str = bstr((conn_mask & 16u8) != 0u8)
+    let e: str = bstr((conn_mask & 32u8) != 0u8)
+    let name: str = if variant == 2u8 && fam == FAM_PALE_OAK {
+        "resin_pale_oak_branch".clone()
+    } else if variant == 1u8 {
+        "stripped_${family_name(fam)}_branch"
+    } else {
+        "${family_name(fam)}_branch"
+    }
+    "dynamictrees:${name}[down=${d},east=${e},north=${n},radius=${r},south=${s},up=${u},waterlogged=${bstr(wl)},west=${w}]"
+}
+
+/// Formats a canonical `rooty_*` `BlockState` string.
+pub fn format_rooty_state(soil_idx: u8, fertility: u8, is_variant: bool, aerial_r: u8, waterlogged: bool) -> str {
+    let f: u8 = if fertility > MAX_FERTILITY { MAX_FERTILITY } else { fertility }
+    let p: str = soil_block_path(soil_idx)
+    if soil_idx == SOIL_IDX_AERIAL_ROOTS {
+        let r: u8 = if aerial_r < 1u8 { 1u8 } else if aerial_r > 8u8 { 8u8 } else { aerial_r }
+        return "dynamictrees:${p}[fertility=${f},is_variant=${bstr(is_variant)},radius=${r},waterlogged=${bstr(waterlogged)}]"
+    }
+    if soil_idx == SOIL_IDX_WATER {
+        return "dynamictrees:${p}[fertility=${f},is_variant=${bstr(is_variant)},waterlogged=true]"
+    }
+    "dynamictrees:${p}[fertility=${f},is_variant=${bstr(is_variant)}]"
+}
+
+/// Formats a canonical `*_leaves` / `*_wart` `BlockState` string.
+pub fn format_leaves_state(leaves_idx: u8, hydro: u8, persistent: bool, waterlogged: bool) -> str {
+    let h: u8 = if hydro < 1u8 { 1u8 } else if hydro > MAX_HYDRO { MAX_HYDRO } else { hydro }
+    let p: str = leaves_block_path(leaves_idx)
+    if leaves_spec(leaves_idx).is_wart {
+        return "dynamictrees:${p}[distance=${h},persistent=${bstr(persistent)}]"
+    }
+    "dynamictrees:${p}[distance=${h},persistent=${bstr(persistent)},waterlogged=${bstr(waterlogged)}]"
+}
+
+/// Formats a canonical `trunk_shell` `BlockState` string.
+pub fn format_shell_state(core_dir: u8, core_radius: u8, waterlogged: bool) -> str {
+    let cr: u8 = if core_radius < 9u8 { 9u8 } else if core_radius > 24u8 { 24u8 } else { core_radius }
+    "dynamictrees:trunk_shell[core_dir=${surround_name(core_dir)},core_radius=${cr},waterlogged=${bstr(waterlogged)}]"
+}
+
+/// Formats a canonical `*_root` `SurfaceRootBlock` `BlockState` string.
+pub fn format_surface_root_state(fam: u8, radius: u8, hmask: u8, waterlogged: bool) -> str {
+    let r: u8 = if radius < 1u8 { 1u8 } else if radius > 8u8 { 8u8 } else { radius }
+    let n: str = bstr((hmask & 1u8) != 0u8)
+    let s: str = bstr((hmask & 2u8) != 0u8)
+    let w: str = bstr((hmask & 4u8) != 0u8)
+    let e: str = bstr((hmask & 8u8) != 0u8)
+    "dynamictrees:${family_name(fam)}_root[east=${e},north=${n},radius=${r},south=${s},waterlogged=${bstr(waterlogged)},west=${w}]"
+}
+
+/// Formats a canonical `mangrove_roots` / `mossy_mangrove_roots` `BlockState` string.
+pub fn format_aerial_root_state(mossy: bool, radius: u8, layer: u8, conn_mask: u8, waterlogged: bool) -> str {
+    let r: u8 = if radius < 1u8 { 1u8 } else if radius > 8u8 { 8u8 } else { radius }
+    let ly: str = if layer == 1u8 { "filled" } else if layer == 2u8 { "covered" } else { "exposed" }
+    let nm: str = if mossy { "mossy_mangrove_roots" } else { "mangrove_roots" }
+    let d: str = bstr((conn_mask & 1u8) != 0u8)
+    let u: str = bstr((conn_mask & 2u8) != 0u8)
+    let n: str = bstr((conn_mask & 4u8) != 0u8)
+    let s: str = bstr((conn_mask & 8u8) != 0u8)
+    let w: str = bstr((conn_mask & 16u8) != 0u8)
+    let e: str = bstr((conn_mask & 32u8) != 0u8)
+    "dynamictrees:${nm}[down=${d},east=${e},layer=${ly},north=${n},radius=${r},south=${s},up=${u},waterlogged=${bstr(waterlogged)},west=${w}]"
+}

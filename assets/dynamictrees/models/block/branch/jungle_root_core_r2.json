@@ -1,0 +1,6 @@
+{
+  "parent": "dynamictrees:block/branch/tpl_root_core_r2",
+  "textures": {
+    "bark": "minecraft:block/jungle_log"
+  }
+}

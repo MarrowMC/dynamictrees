@@ -1,0 +1,341 @@
+{
+  "multipart": [
+    {
+      "when": {
+        "radius": "1"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_core_r1"
+      }
+    },
+    {
+      "when": {
+        "radius": "1",
+        "north": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r1"
+      }
+    },
+    {
+      "when": {
+        "radius": "1",
+        "east": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r1",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "radius": "1",
+        "south": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r1",
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "1",
+        "west": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r1",
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "radius": "2"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_core_r2"
+      }
+    },
+    {
+      "when": {
+        "radius": "2",
+        "north": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r2"
+      }
+    },
+    {
+      "when": {
+        "radius": "2",
+        "east": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r2",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "radius": "2",
+        "south": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r2",
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "2",
+        "west": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r2",
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "radius": "3"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_core_r3"
+      }
+    },
+    {
+      "when": {
+        "radius": "3",
+        "north": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r3"
+      }
+    },
+    {
+      "when": {
+        "radius": "3",
+        "east": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r3",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "radius": "3",
+        "south": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r3",
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "3",
+        "west": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r3",
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "radius": "4"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_core_r4"
+      }
+    },
+    {
+      "when": {
+        "radius": "4",
+        "north": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r4"
+      }
+    },
+    {
+      "when": {
+        "radius": "4",
+        "east": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r4",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "radius": "4",
+        "south": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r4",
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "4",
+        "west": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r4",
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "radius": "5"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_core_r5"
+      }
+    },
+    {
+      "when": {
+        "radius": "5",
+        "north": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r5"
+      }
+    },
+    {
+      "when": {
+        "radius": "5",
+        "east": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r5",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "radius": "5",
+        "south": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r5",
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "5",
+        "west": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r5",
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "radius": "6"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_core_r6"
+      }
+    },
+    {
+      "when": {
+        "radius": "6",
+        "north": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r6"
+      }
+    },
+    {
+      "when": {
+        "radius": "6",
+        "east": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r6",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "radius": "6",
+        "south": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r6",
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "6",
+        "west": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r6",
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "radius": "7"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_core_r7"
+      }
+    },
+    {
+      "when": {
+        "radius": "7",
+        "north": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r7"
+      }
+    },
+    {
+      "when": {
+        "radius": "7",
+        "east": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r7",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "radius": "7",
+        "south": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r7",
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "7",
+        "west": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_arm_r7",
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "radius": "8"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/dark_oak_root_core_r8"
+      }
+    }
+  ]
+}

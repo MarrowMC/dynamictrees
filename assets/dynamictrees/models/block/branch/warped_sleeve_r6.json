@@ -1,0 +1,6 @@
+{
+  "parent": "dynamictrees:block/branch/tpl_sleeve_r6",
+  "textures": {
+    "bark": "minecraft:block/warped_stem"
+  }
+}

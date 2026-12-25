@@ -1,0 +1,12 @@
+{
+  "replace": false,
+  "values": [
+    "#dynamictrees:branches",
+    "#dynamictrees:stripped_branches",
+    "#dynamictrees:roots",
+    "#dynamictrees:aerial_roots_rooty_soil",
+    "dynamictrees:trunk_shell",
+    "dynamictrees:resin_pale_oak_branch",
+    "dynamictrees:pale_oak_creaking_heart_branch"
+  ]
+}

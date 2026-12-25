@@ -1,0 +1,6 @@
+{
+  "parent": "dynamictrees:block/branch/tpl_sleeve_r5",
+  "textures": {
+    "bark": "minecraft:block/stripped_jungle_log"
+  }
+}

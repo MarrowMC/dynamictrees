@@ -1,0 +1,7 @@
+{
+  "parent": "dynamictrees:block/branch/tpl_core_r11",
+  "textures": {
+    "bark": "minecraft:block/stripped_pale_oak_log",
+    "rings": "minecraft:block/stripped_pale_oak_log_top"
+  }
+}

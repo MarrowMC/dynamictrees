@@ -1,0 +1,405 @@
+{
+  "parent": "minecraft:block/block",
+  "ambientocclusion": false,
+  "textures": {
+    "particle": "#bark"
+  },
+  "elements": [
+    {
+      "from": [
+        -13,
+        0,
+        -13
+      ],
+      "to": [
+        0,
+        16,
+        0
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            3,
+            3,
+            16,
+            16
+          ],
+          "texture": "#rings"
+        },
+        "down": {
+          "uv": [
+            3,
+            0,
+            16,
+            13
+          ],
+          "texture": "#rings"
+        },
+        "north": {
+          "uv": [
+            0,
+            0,
+            13,
+            16
+          ],
+          "texture": "#bark"
+        },
+        "west": {
+          "uv": [
+            3,
+            0,
+            16,
+            16
+          ],
+          "texture": "#bark"
+        }
+      }
+    },
+    {
+      "from": [
+        -13,
+        0,
+        0
+      ],
+      "to": [
+        0,
+        16,
+        16
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            3,
+            0,
+            16,
+            16
+          ],
+          "texture": "#rings"
+        },
+        "down": {
+          "uv": [
+            3,
+            0,
+            16,
+            16
+          ],
+          "texture": "#rings"
+        },
+        "west": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#bark"
+        }
+      }
+    },
+    {
+      "from": [
+        -13,
+        0,
+        16
+      ],
+      "to": [
+        0,
+        16,
+        29
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            3,
+            0,
+            16,
+            13
+          ],
+          "texture": "#rings"
+        },
+        "down": {
+          "uv": [
+            3,
+            3,
+            16,
+            16
+          ],
+          "texture": "#rings"
+        },
+        "south": {
+          "uv": [
+            3,
+            0,
+            16,
+            16
+          ],
+          "texture": "#bark"
+        },
+        "west": {
+          "uv": [
+            0,
+            0,
+            13,
+            16
+          ],
+          "texture": "#bark"
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        0,
+        -13
+      ],
+      "to": [
+        16,
+        16,
+        0
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            0,
+            3,
+            16,
+            16
+          ],
+          "texture": "#rings"
+        },
+        "down": {
+          "uv": [
+            0,
+            0,
+            16,
+            13
+          ],
+          "texture": "#rings"
+        },
+        "north": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#bark"
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        0,
+        0
+      ],
+      "to": [
+        16,
+        16,
+        16
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#rings"
+        },
+        "down": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#rings"
+        }
+      }
+    },
+    {
+      "from": [
+        0,
+        0,
+        16
+      ],
+      "to": [
+        16,
+        16,
+        29
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            0,
+            0,
+            16,
+            13
+          ],
+          "texture": "#rings"
+        },
+        "down": {
+          "uv": [
+            0,
+            3,
+            16,
+            16
+          ],
+          "texture": "#rings"
+        },
+        "south": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#bark"
+        }
+      }
+    },
+    {
+      "from": [
+        16,
+        0,
+        -13
+      ],
+      "to": [
+        29,
+        16,
+        0
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            0,
+            3,
+            13,
+            16
+          ],
+          "texture": "#rings"
+        },
+        "down": {
+          "uv": [
+            0,
+            0,
+            13,
+            13
+          ],
+          "texture": "#rings"
+        },
+        "north": {
+          "uv": [
+            3,
+            0,
+            16,
+            16
+          ],
+          "texture": "#bark"
+        },
+        "east": {
+          "uv": [
+            0,
+            0,
+            13,
+            16
+          ],
+          "texture": "#bark"
+        }
+      }
+    },
+    {
+      "from": [
+        16,
+        0,
+        0
+      ],
+      "to": [
+        29,
+        16,
+        16
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            0,
+            0,
+            13,
+            16
+          ],
+          "texture": "#rings"
+        },
+        "down": {
+          "uv": [
+            0,
+            0,
+            13,
+            16
+          ],
+          "texture": "#rings"
+        },
+        "east": {
+          "uv": [
+            0,
+            0,
+            16,
+            16
+          ],
+          "texture": "#bark"
+        }
+      }
+    },
+    {
+      "from": [
+        16,
+        0,
+        16
+      ],
+      "to": [
+        29,
+        16,
+        29
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            0,
+            0,
+            13,
+            13
+          ],
+          "texture": "#rings"
+        },
+        "down": {
+          "uv": [
+            0,
+            3,
+            13,
+            16
+          ],
+          "texture": "#rings"
+        },
+        "south": {
+          "uv": [
+            0,
+            0,
+            13,
+            16
+          ],
+          "texture": "#bark"
+        },
+        "east": {
+          "uv": [
+            3,
+            0,
+            16,
+            16
+          ],
+          "texture": "#bark"
+        }
+      }
+    }
+  ]
+}

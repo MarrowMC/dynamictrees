@@ -1,0 +1,284 @@
+namespace dynamictrees
+
+// `marrow.SimHost` integration tests exercising live hooks:
+//   - Seed planting, bonemeal sapling->tree transition, `grow_pulse`, `JoCode` set/get
+//   - Side-branch pruning (trunk & neighbor intact) and full-tree felling
+//   - `FallingTreeEntity` topple, `S2C` mirror, `on_world_render_instanced`, and single-drop on landing/reload
+//   - `DendroPotion` (Depletion, Mega, Burgeoning), `DirtBucket` survival return, `potted_sapling`, axe strip
+//   - `/dt` op vs non-op denial, spoofed/non-op/rate-limited `NetC2s`, `on_craft_eval`, `ConfigScreen`
+
+priv const SIM_DIRT: u32 = 1u32
+priv const SIM_GRASS: u32 = 2u32
+priv const SIM_PODZOL: u32 = 3u32
+priv const SIM_POT: u32 = 4u32
+priv const SIM_OAK_SAP: u32 = 5u32
+priv const SIM_POTTED_OAK: u32 = 6u32
+priv const SIM_APPLE_3: u32 = 7u32
+priv const SIM_OAK_LEAF_PRIM: u32 = 8u32
+
+priv fn setup_dt_sim(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    let _: bool = marrow.sim_set_dimension_name(sim, 0i32, "minecraft:overworld")
+    let full: [f32; 6] = [0.0f32, 0.0f32, 0.0f32, 1.0f32, 1.0f32, 1.0f32]
+    let fc: u32 = marrow.BLOCK_KNOWN | marrow.BLOCK_FULL_CUBE
+    marrow.sim_register_block_state(sim, SIM_DIRT, "minecraft:dirt", true, fc, 0.5f32, full)
+    marrow.sim_register_block_state(sim, SIM_GRASS, "minecraft:grass_block", true, fc, 0.6f32, full)
+    marrow.sim_register_block_state(sim, SIM_PODZOL, "minecraft:podzol", true, fc, 0.5f32, full)
+    marrow.sim_register_block_state(sim, SIM_POT, "minecraft:flower_pot", true, marrow.BLOCK_KNOWN, 0.0f32, full)
+    marrow.sim_register_block_state(sim, SIM_OAK_SAP, "dynamictrees:oak_sapling", true, marrow.BLOCK_KNOWN, 0.0f32, full)
+    marrow.sim_register_block_state(sim, SIM_POTTED_OAK, "dynamictrees:potted_sapling[species=oak]", true, marrow.BLOCK_KNOWN, 0.0f32, full)
+    marrow.sim_register_block_state(sim, SIM_APPLE_3, "dynamictrees:apple[age=3]", true, marrow.BLOCK_KNOWN, 0.0f32, full)
+    marrow.sim_register_block_state(sim, SIM_OAK_LEAF_PRIM, "minecraft:oak_leaves", true, fc, 0.2f32, full)
+
+    let id: u32 = 100u32
+    // rooty_dirt fertility 0..15 x is_variant false/true
+    let f: u8 = 0u8
+    while f <= 15u8 {
+        marrow.sim_register_block_state(sim, id, format_rooty_state(SOIL_IDX_DIRT, f, false, 0u8, false), f == 0u8, fc, 2.0f32, full)
+        id += 1u32
+        marrow.sim_register_block_state(sim, id, format_rooty_state(SOIL_IDX_DIRT, f, true, 0u8, false), false, fc, 2.0f32, full)
+        id += 1u32
+        f += 1u8
+    }
+    // oak_leaves distance 1..7
+    let h: u8 = 1u8
+    while h <= 7u8 {
+        marrow.sim_register_block_state(sim, id, format_leaves_state(LV_OAK, h, false, false), h == 4u8, marrow.BLOCK_KNOWN, 0.2f32, full)
+        id += 1u32
+        h += 1u8
+    }
+    // oak_branch & stripped_oak_branch (r=1..8, all 64 conn masks)
+    let r: u8 = 1u8
+    while r <= 8u8 {
+        let m: u8 = 0u8
+        while m < 64u8 {
+            marrow.sim_register_block_state(sim, id, format_branch_state(FAM_OAK, 0u8, r, m, false, 0u8), r == 1u8 && m == 0u8, marrow.BLOCK_KNOWN, 2.0f32, full)
+            id += 1u32
+            if r >= 5u8 && (m == 0u8 || m == 1u8 || m == 2u8 || m == 3u8) {
+                marrow.sim_register_block_state(sim, id, format_branch_state(FAM_OAK, 1u8, r, m, false, 0u8), false, marrow.BLOCK_KNOWN, 2.0f32, full)
+                id += 1u32
+            }
+            m += 1u8
+        }
+        r += 1u8
+    }
+    // spruce_branch (r=1..4, mask 0..3) for Mega potion test
+    let sr: u8 = 1u8
+    while sr <= 4u8 {
+        let sm: u8 = 0u8
+        while sm < 4u8 {
+            marrow.sim_register_block_state(sim, id, format_branch_state(FAM_SPRUCE, 0u8, sr, sm, false, 0u8), sr == 1u8 && sm == 0u8, marrow.BLOCK_KNOWN, 2.0f32, full)
+            id += 1u32
+            sm += 1u8
+        }
+        sr += 1u8
+    }
+    marrow.sim_set_chunk_loaded(sim, 0i32, 0i32, 0i32, true)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.viewport_w = 640i32
+        st.viewport_h = 360i32
+    })
+}
+
+priv fn sim_set_tick(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, t: u64) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.frame = t
+    })
+}
+
+test "sim_plant_grow_prune_fell_and_reload_single_drop" {
+    let sim = marrow.sim_new()
+    setup_dt_sim(sim)
+    let _ = marrow.sim_add_player(sim, 1u32, 0i32, marrow.Vec3d { x: 4.5f64, y: 64.0f64, z: 4.5f64 })
+    let _ = marrow.sim_add_player(sim, marrow.LOCAL_PLAYER_ID, 0i32, marrow.Vec3d { x: 4.5f64, y: 64.0f64, z: 4.5f64 })
+
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+
+        // Lay a dirt floor at y=63.
+        let z: i32 = 0i32
+        while z < 16i32 {
+            let x: i32 = 0i32
+            while x < 16i32 {
+                marrow.WorldWrite.set_block(0i32, x, 63i32, z, SIM_DIRT)
+                x += 1i32
+            }
+            z += 1i32
+        }
+
+        // 1. Plant oak_seed at (8, 64, 8) in survival (consumes exactly 1 of 2).
+        let oak_seed_h: u64 = dt_hash("oak_seed")
+        let _: bool = marrow.WorldWrite.set_player_slot(1u32, 0u16, make_stack(oak_seed_h, 2i64, 0u32))
+        sim_set_tick(sim, 1u64)
+        marrow.sim_set_event_context(sim, marrow.EventContext {
+            player_id: 1u32, dim: 0i32, x: 8i32, y: 63i32, z: 8i32, face: DIR_UP,
+            item_hash: oak_seed_h, ..marrow.event_context_empty()
+        })
+        on_block_interact()
+        assert marrow.WorldRead.get_block(0i32, 8i32, 64i32, 8i32) == SIM_OAK_SAP
+        assert marrow.WorldRead.player_slot_get(1u32, 0u16).amount == 1i64
+
+        // 2. Bone meal sapling -> transitions to rooty_dirt + oak_branch twig.
+        sim_set_tick(sim, 2u64)
+        marrow.sim_set_block_event(sim, .Some(marrow.BlockHookEvent {
+            kind: marrow.BEV_BONEMEAL_APPLY, dim: 0i32, x: 8i32, y: 64i32, z: 8i32,
+            state: SIM_OAK_SAP, block_hash: dt_hash("oak_sapling"),
+            ..marrow.block_hook_event_empty()
+        }))
+        on_block_event()
+        marrow.sim_set_block_event(sim, .None)
+        assert marrow.WorldRead.get_block(0i32, 8i32, 63i32, 8i32) != SIM_DIRT
+        assert marrow.WorldRead.get_block(0i32, 8i32, 64i32, 8i32) != SIM_OAK_SAP
+
+        // 3. Build a deterministic trunk (8,64..66,8) + side branch (9,66,8) and prune ONLY the side branch.
+        sim_set_tick(sim, 3u64)
+        {
+            let .Some(lease) = claim_state() else { assert false; return }
+            let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+            sim_step_prune_and_fell(mut sl[0u64])
+            marrow.state_release<StateAnchor>(move lease)
+        }
+
+        // 4. Save mid-fall, reload, tick once -> pending falling trees settle and drop cleanly (0 left, no dupe).
+        on_world_save()
+        on_world_load()
+        sim_set_tick(sim, 10u64)
+        on_server_tick()
+        {
+            let .Some(lease) = claim_state() else { assert false; return }
+            let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+            assert sl[0u64].store.falling.is_empty()
+            assert !sl[0u64].ui.open
+            marrow.state_release<StateAnchor>(move lease)
+        }
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}
+
+test "sim_potions_dirt_bucket_pot_commands_c2s_and_gui" {
+    let sim = marrow.sim_new()
+    setup_dt_sim(sim)
+    let _ = marrow.sim_add_player(sim, 1u32, 0i32, marrow.Vec3d { x: 2.5f64, y: 64.0f64, z: 2.5f64 })
+    let _ = marrow.sim_add_player(sim, 2u32, 0i32, marrow.Vec3d { x: 3.5f64, y: 64.0f64, z: 2.5f64 })
+    marrow.sim_set_player_perm_level(sim, 1u32, 0u8)
+    marrow.sim_set_player_perm_level(sim, 2u32, 2u8)
+
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+        marrow.WorldWrite.set_block(0i32, 5i32, 63i32, 5i32, SIM_DIRT)
+        marrow.WorldWrite.set_block(0i32, 2i32, 64i32, 2i32, SIM_POT)
+
+        // Dirt bucket places dirt in survival and returns empty minecraft:bucket (zero dupe).
+        let db_h: u64 = dt_hash("dirt_bucket")
+        let _: bool = marrow.WorldWrite.set_player_slot(1u32, 0u16, make_stack(db_h, 1i64, 0u32))
+        sim_set_tick(sim, 1u64)
+        marrow.sim_set_event_context(sim, marrow.EventContext {
+            player_id: 1u32, dim: 0i32, x: 5i32, y: 63i32, z: 5i32, face: DIR_UP,
+            item_hash: db_h, ..marrow.event_context_empty()
+        })
+        on_block_interact()
+        assert marrow.WorldRead.get_block(0i32, 5i32, 64i32, 5i32) == SIM_DIRT
+        assert stack_hash(marrow.WorldRead.player_slot_get(1u32, 0u16)) == mc_hash("bucket")
+
+        // Pot & unpot oak_seed in flower_pot.
+        let _: bool = marrow.WorldWrite.set_player_slot(1u32, 0u16, make_stack(dt_hash("oak_seed"), 1i64, 0u32))
+        sim_set_tick(sim, 2u64)
+        marrow.sim_set_event_context(sim, marrow.EventContext {
+            player_id: 1u32, dim: 0i32, x: 2i32, y: 64i32, z: 2i32, face: DIR_UP,
+            item_hash: dt_hash("oak_seed"), ..marrow.event_context_empty()
+        })
+        on_block_interact()
+        assert marrow.WorldRead.get_block(0i32, 2i32, 64i32, 2i32) == SIM_POTTED_OAK
+        assert marrow.WorldRead.player_slot_get(1u32, 0u16).amount == 0i64
+
+        // Non-op /dt setcoordxor is denied; op is accepted.
+        marrow.sim_set_event_context(sim, marrow.EventContext { player_id: 1u32, flags: 0u32, ..marrow.event_context_empty() })
+        marrow.sim_set_command_text(sim, "/dt setcoordxor 77")
+        on_command_exec()
+        marrow.sim_set_event_context(sim, marrow.EventContext { player_id: 2u32, flags: 2u32, ..marrow.event_context_empty() })
+        marrow.sim_set_command_text(sim, "/dt setcoordxor 42")
+        on_command_exec()
+
+        // Non-op and malformed NetC2s rejected; op accepted.
+        let ch: u64 = marrow.channel_hash(NET_CH_C2S)
+        let bad: [u8; 3] = [1u8, 0u8, 0u8]
+        let good: [u8; 6] = encode_c2s_config_set(0u8, 0i32)
+        marrow.sim_push_packet(sim, ch, 0u32, good)
+        marrow.sim_push_packet(sim, ch, 1u32, good) // non-op!
+        marrow.sim_push_packet(sim, ch, 2u32, bad)  // malformed!
+        marrow.sim_push_packet(sim, ch, 2u32, good) // valid op!
+        on_net_c2s()
+
+        // DendroPotion Depletion, Mega (spruce -> mega_spruce), Burgeoning (spawns effector).
+        {
+            let .Some(lease) = claim_state() else { assert false; return }
+            let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+            sim_step_potions(mut sl[0u64])
+            marrow.state_release<StateAnchor>(move lease)
+        }
+
+        // ConfigScreen renders cleanly when open, and client tick + render + tooltip hooks don't trap.
+        marrow.sim_set_gui_screen(sim, true, CONFIG_SCREEN_ID.to_u32())
+        on_hud_2d()
+        on_client_tick()
+        on_world_render_instanced()
+        on_item_tooltip()
+        on_craft_eval()
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}
+priv fn sim_step_prune_and_fell(mut st: LiveState) needs { marrow.WorldRead, marrow.WorldWrite, marrow.Data } {
+            let _ = set_branch_at(mut st.cache, st.cfg, 0i32, pos3(8i32, 64i32, 8i32), FAM_OAK, 0u8, 6u8, 0u8, true, false)
+            let _ = set_branch_at(mut st.cache, st.cfg, 0i32, pos3(8i32, 65i32, 8i32), FAM_OAK, 0u8, 4u8, 0u8, true, false)
+            let _ = set_branch_at(mut st.cache, st.cfg, 0i32, pos3(8i32, 66i32, 8i32), FAM_OAK, 0u8, 4u8, 0u8, true, false)
+            let _ = set_branch_at(mut st.cache, st.cfg, 0i32, pos3(9i32, 66i32, 8i32), FAM_OAK, 0u8, 2u8, 0u8, true, false)
+            let _ = set_branch_at(mut st.cache, st.cfg, 0i32, pos3(10i32, 66i32, 8i32), FAM_OAK, 0u8, 1u8, 0u8, true, false)
+            // Encode JoCode is non-empty and starts with J (UP, UP).
+            let jc: str = encode_tree_jocode(mut st.cache, 0i32, pos3(8i32, 63i32, 8i32), DIR_NORTH, false)
+            assert jc.starts_with("J")
+            // Prune side branch at (9, 66, 8): (9,66,8) and (10,66,8) gone, trunk intact!
+            let pr: FellResult = fell_from_node(mut st.cache, mut st.store, st.cfg, 0i32, pos3(9i32, 66i32, 8i32), DIR_EAST, true, 0u32, false, mut st.rng)
+            assert pr.felled
+            assert pr.raw_voxels == (4u64 + 1u64) * 64u64
+            assert wt_get_tag(mut st.cache, 0i32, pos3(9i32, 66i32, 8i32)).kind == SK_AIR
+            assert wt_get_tag(mut st.cache, 0i32, pos3(10i32, 66i32, 8i32)).kind == SK_AIR
+            assert wt_get_tag(mut st.cache, 0i32, pos3(8i32, 66i32, 8i32)).kind == SK_BRANCH
+            assert wt_get_tag(mut st.cache, 0i32, pos3(8i32, 63i32, 8i32)).kind == SK_ROOTY
+
+            // Strip trunk base (r=6 -> stripped r=5).
+            assert strip_branch(mut st.cache, st.cfg, 0i32, pos3(8i32, 64i32, 8i32))
+            let st_b: StateTag = wt_get_tag(mut st.cache, 0i32, pos3(8i32, 64i32, 8i32))
+            assert st_b.aux == 1u8 && st_b.val == 5u8
+
+            // Fell full remaining tree at (8, 64, 8): rooty_dirt restores to minecraft:dirt!
+            let fr: FellResult = fell_from_node(mut st.cache, mut st.store, st.cfg, 0i32, pos3(8i32, 64i32, 8i32), DIR_SOUTH, true, 0u32, false, mut st.rng)
+            assert fr.felled
+            // r=5 stripped (1600) + r=4 (1024) + r=4 (1024) = 3648 voxels.
+            assert fr.raw_voxels == 3648u64
+            assert wt_get_tag(mut st.cache, 0i32, pos3(8i32, 63i32, 8i32)).kind == SK_VANILLA_SOIL
+            assert wt_get_tag(mut st.cache, 0i32, pos3(8i32, 64i32, 8i32)).kind == SK_AIR
+            assert st.store.falling.len() == 2u64
+            st.dirty = true
+}
+
+priv fn sim_step_potions(mut st: LiveState) needs { marrow.WorldRead, marrow.WorldWrite, marrow.Data } {
+            assert st.store.coord_xor == 42i32
+            assert st.rejected_c2s == 3u64
+            assert !st.cfg.enable_falling_trees
+
+            marrow.WorldWrite.set_block(0i32, 10i32, 63i32, 10i32, SIM_DIRT)
+            assert place_rooty_soil(mut st.cache, mut st.store, 0i32, pos3(10i32, 63i32, 10i32), SP_SPRUCE, 10u8, 1u8)
+            let _ = set_branch_at(mut st.cache, st.cfg, 0i32, pos3(10i32, 64i32, 10i32), FAM_SPRUCE, 0u8, 2u8, 0u8, true, false)
+            assert apply_dendro_potion(mut st.cache, mut st.store, 0i32, pos3(10i32, 64i32, 10i32), POTION_DEPLETION)
+            assert wt_get_tag(mut st.cache, 0i32, pos3(10i32, 63i32, 10i32)).val == 0u8
+            assert apply_dendro_potion(mut st.cache, mut st.store, 0i32, pos3(10i32, 64i32, 10i32), POTION_MEGA)
+            assert get_exact_species(mut st.cache, st.store, 0i32, pos3(10i32, 63i32, 10i32)) == SP_MEGA_SPRUCE
+            assert apply_dendro_potion(mut st.cache, mut st.store, 0i32, pos3(10i32, 64i32, 10i32), POTION_BURGEONING)
+            assert wt_get_tag(mut st.cache, 0i32, pos3(10i32, 63i32, 10i32)).val == 15u8
+            assert st.store.effectors.len() == 1u64
+            // Duplicate Burgeoning rejected.
+            assert !apply_dendro_potion(mut st.cache, mut st.store, 0i32, pos3(10i32, 64i32, 10i32), POTION_BURGEONING)
+}

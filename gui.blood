@@ -1,0 +1,337 @@
+namespace dynamictrees
+
+// Native Minecraft pixel-art `ConfigScreen` matching `DESIGN_BIBLE.md`:
+//   - Integer-pixel snapped (`kit_vanilla.snap_px` / `snap_rect`), `0px` radius
+//   - Neutral dark deepslate `kit_vanilla.VanillaTheme.dark()` 9-slice bevels
+//   - 4 beveled category tabs (Trees, Seeds, Interact, World)
+//   - One recessed inset list well with borderless alternating flat rows
+//   - Chunky beveled ON/OFF, cycle, and -/+ stepper buttons (zero pill toggles)
+//   - Strictly session-only state (never persisted; cleared on world load/shutdown)
+
+priv const PANEL_W: f32 = 312.0f32
+priv const PANEL_H: f32 = 224.0f32
+priv const COL_BACKDROP: u32 = 0x0000_00BCu32
+priv const COL_ROW_ALT: u32 = 0xFFFF_FF08u32
+priv const COL_ROW_HOVER: u32 = 0xFFFF_FF18u32
+priv const COL_ON_BAR: u32 = 0x6BD5_86FFu32
+priv const COL_OFF_BAR: u32 = 0x8080_7CFFu32
+priv const COL_TAB_ACTIVE: u32 = 0x6BD5_86FFu32
+priv const COL_TIP_BG: u32 = 0x100A_12F0u32
+priv const COL_TIP_BORDER: u32 = 0x5050_50FFu32
+
+/// Session-only client UI state for `ConfigScreen`.
+@derive(Copy, Eq)
+pub struct DtUiState {
+    /// Active tab index (`0=Trees, 1=Seeds, 2=Interact, 3=World`).
+    pub tab: u8
+    /// True while `ConfigScreen` is open.
+    pub open: bool
+    /// Deferred open countdown (1 tick after `/dtconfig` if needed).
+    pub pending_open_ticks: u8
+}
+
+/// Returns a cleared `DtUiState`.
+@budget(max_heap_allocs: 0)
+pub fn dt_ui_state_new() -> DtUiState {
+    DtUiState { tab: 0u8, open: false, pending_open_ticks: 0u8 }
+}
+
+/// Action returned from one rendered frame of `ConfigScreen`.
+@derive(Copy, Eq)
+pub enum ConfigAction {
+    /// No button pressed.
+    None
+    /// Switch category tab.
+    SetTab { pub tab: u8 }
+    /// Mutate config field `(field_id, val_i32)`.
+    SetField { pub field_id: u8, pub val: i32 }
+    /// Close `ConfigScreen`.
+    Close
+}
+
+priv fn gui_fill(r: marrow.Rect, rgba: u32) needs { marrow.Ui } {
+    if !(r.w > 0.0f32) || !(r.h > 0.0f32) {
+        return
+    }
+    marrow.Ui.surface(
+        kit_vanilla.snap_rect(r),
+        marrow.SurfaceStyle {
+            mode: marrow.SURF_SOLID_RECT
+            rgba0: rgba
+            rgba1: 0u32
+            radius_px: 0u8
+            border_half_px: 0u8
+            uv: (0u16, 0u16, 0u16, 0u16)
+            aux: (0u8, 0u8, 0u8, 0u8)
+            flags: 0u8
+        },
+    )
+}
+
+priv fn fmt_hundredths(v: f64) -> str {
+    let h: i32 = std.f64.floor(v * 100.0f64 + 0.5f64).to_i32()
+    let whole: i32 = h / 100i32
+    let frac: i32 = h % 100i32
+    if frac == 0i32 {
+        "${whole}.0"
+    } else if frac < 10i32 {
+        "${whole}.0${frac}"
+    } else if (frac % 10i32) == 0i32 {
+        "${whole}.${frac / 10i32}"
+    } else {
+        "${whole}.${frac}"
+    }
+}
+
+priv fn row_rect(well: marrow.Rect, idx: u64) -> marrow.Rect {
+    marrow.rect(well.x + 2.0f32, well.y + 2.0f32 + idx.to_f32() * 22.0f32, well.w - 4.0f32, 22.0f32)
+}
+
+priv fn draw_row_bg(th: kit_vanilla.VanillaTheme, rr: marrow.Rect, idx: u64, lbl_id: str, label: str, lh: f32) -> bool needs { marrow.Ui } {
+    let hov: bool = marrow.Ui.hit_test(rr)
+    if hov {
+        gui_fill(rr, COL_ROW_HOVER)
+    } else if (idx & 1u64) == 1u64 {
+        gui_fill(rr, COL_ROW_ALT)
+    }
+    let ty: f32 = kit_vanilla.snap_px(rr.y + (rr.h - lh) * 0.5f32)
+    kit_vanilla.mc_label_sdk(th, lbl_id, label, rr.x + 6.0f32, ty)
+    hov
+}
+
+priv fn draw_bool_row(
+    th: kit_vanilla.VanillaTheme,
+    well: marrow.Rect,
+    idx: u64,
+    id_base: str,
+    label: str,
+    val: bool,
+    lh: f32,
+) -> (bool, bool) needs { marrow.Ui } {
+    let rr: marrow.Rect = row_rect(well, idx)
+    let hov: bool = draw_row_bg(th, rr, idx, "${id_base}.l", label, lh)
+    let br: marrow.Rect = marrow.rect(rr.x + rr.w - 64.0f32, rr.y + 2.0f32, 60.0f32, 18.0f32)
+    let clicked: bool = kit_vanilla.mc_button_sdk(th, "${id_base}.b", if val { "ON" } else { "OFF" }, true, br)
+    gui_fill(marrow.rect(br.x + 3.0f32, br.y + 4.0f32, 3.0f32, br.h - 8.0f32), if val { COL_ON_BAR } else { COL_OFF_BAR })
+    (clicked, hov)
+}
+
+priv fn draw_cycle_row(
+    th: kit_vanilla.VanillaTheme,
+    well: marrow.Rect,
+    idx: u64,
+    id_base: str,
+    label: str,
+    val_text: str,
+    lh: f32,
+) -> (bool, bool) needs { marrow.Ui } {
+    let rr: marrow.Rect = row_rect(well, idx)
+    let hov: bool = draw_row_bg(th, rr, idx, "${id_base}.l", label, lh)
+    let br: marrow.Rect = marrow.rect(rr.x + rr.w - 86.0f32, rr.y + 2.0f32, 82.0f32, 18.0f32)
+    let clicked: bool = kit_vanilla.mc_button_sdk(th, "${id_base}.b", val_text, true, br)
+    (clicked, hov)
+}
+
+priv fn draw_step_row(
+    th: kit_vanilla.VanillaTheme,
+    well: marrow.Rect,
+    idx: u64,
+    id_base: str,
+    label: str,
+    val_text: str,
+    lh: f32,
+) -> (i32, bool) needs { marrow.Ui } {
+    let rr: marrow.Rect = row_rect(well, idx)
+    let hov: bool = draw_row_bg(th, rr, idx, "${id_base}.l", label, lh)
+    let plus_r: marrow.Rect = marrow.rect(rr.x + rr.w - 22.0f32, rr.y + 2.0f32, 18.0f32, 18.0f32)
+    let minus_r: marrow.Rect = marrow.rect(rr.x + rr.w - 86.0f32, rr.y + 2.0f32, 18.0f32, 18.0f32)
+    let tw: f32 = marrow.Ui.measure_text(val_text, 0u8, 1.0f32, 0u8)
+    let vx: f32 = kit_vanilla.snap_px(minus_r.x + 18.0f32 + (46.0f32 - tw) * 0.5f32)
+    let vy: f32 = kit_vanilla.snap_px(rr.y + (rr.h - lh) * 0.5f32)
+    kit_vanilla.mc_label_sdk(th, "${id_base}.v", val_text, vx, vy)
+    let dec: bool = kit_vanilla.mc_button_sdk(th, "${id_base}.m", "-", true, minus_r)
+    let inc: bool = kit_vanilla.mc_button_sdk(th, "${id_base}.p", "+", true, plus_r)
+    let delta: i32 = if dec { -1i32 } else if inc { 1i32 } else { 0i32 }
+    (delta, hov)
+}
+
+/// Renders the native Minecraft `ConfigScreen` and returns any triggered `ConfigAction`.
+pub fn draw_config_screen(tab: u8, cfg: DtConfig) -> ConfigAction needs { marrow.Ui } {
+    let (raw_vw, raw_vh): (f32, f32) = marrow.Ui.viewport()
+    if !std.f32.is_finite(raw_vw) || !std.f32.is_finite(raw_vh) || !(raw_vw > 0.0f32) || !(raw_vh > 0.0f32) {
+        return .None
+    }
+    let vw: f32 = std.f32.floor(raw_vw)
+    let vh: f32 = std.f32.floor(raw_vh)
+    let pw: f32 = if vw < PANEL_W + 16.0f32 { vw - 16.0f32 } else { PANEL_W }
+    let ph: f32 = if vh < PANEL_H + 16.0f32 { vh - 16.0f32 } else { PANEL_H }
+    let px: f32 = std.f32.floor((vw - pw) * 0.5f32)
+    let py: f32 = std.f32.floor((vh - ph) * 0.5f32)
+    let panel: marrow.Rect = marrow.rect(px, py, pw, ph)
+    let th: kit_vanilla.VanillaTheme = kit_vanilla.VanillaTheme.dark()
+
+    gui_fill(marrow.rect(0.0f32, 0.0f32, vw, vh), COL_BACKDROP)
+    marrow.Ui.capture_mouse()
+
+    kit_vanilla.container_panel_sdk(th, "dt.cfg.panel", "Dynamic Trees Settings", panel)
+
+    let act: ConfigAction = .None
+    let cur_tab: u8 = if tab > 3u8 { 0u8 } else { tab }
+
+    // 4 category tabs
+    let tab_w: f32 = std.f32.floor((pw - 28.0f32) / 4.0f32)
+    let tab_y: f32 = py + 20.0f32
+    let ti: u8 = 0u8
+    while ti < 4u8 {
+        let tx: f32 = px + 8.0f32 + ti.to_f32() * (tab_w + 4.0f32)
+        let tr: marrow.Rect = marrow.rect(tx, tab_y, tab_w, 18.0f32)
+        let tlbl: str = match ti {
+            0u8 => "Trees",
+            1u8 => "Seeds",
+            2u8 => "Interact",
+            _ => "World",
+        }
+        let is_cur: bool = ti == cur_tab
+        if kit_vanilla.mc_button_sdk(th, "dt.cfg.tab.${ti}", tlbl, !is_cur, tr) {
+            act = .SetTab { tab: ti }
+        }
+        if is_cur {
+            gui_fill(marrow.rect(tr.x + 2.0f32, tr.y + tr.h - 3.0f32, tr.w - 4.0f32, 2.0f32), COL_TAB_ACTIVE)
+        }
+        ti += 1u8
+    }
+
+    // Single recessed inset list well (6 rows x 22px + 4px padding = 136px)
+    let well_r: marrow.Rect = marrow.rect(px + 8.0f32, py + 42.0f32, pw - 16.0f32, 140.0f32)
+    let _inner: marrow.Rect = kit_vanilla.mc_list_well_sdk(th, "dt.cfg.well", well_r)
+    let lh: f32 = marrow.Ui.line_height(0u8, 1.0f32)
+    let tip: str = "".clone()
+
+    if cur_tab == 0u8 {
+        let (c0, h0) = draw_bool_row(th, well_r, 0u64, "dt.c.fall", "Falling Trees", cfg.enable_falling_trees, lh)
+        if c0 { act = .SetField { field_id: 0u8, val: if cfg.enable_falling_trees { 0i32 } else { 1i32 } } }
+        if h0 { tip = "Animate felled trees tipping over and bouncing.".clone() }
+
+        let (c1, h1) = draw_bool_row(th, well_r, 1u64, "dt.c.fdmg", "Falling Tree Damage", cfg.enable_falling_tree_damage, lh)
+        if c1 { act = .SetField { field_id: 1u8, val: if cfg.enable_falling_tree_damage { 0i32 } else { 1i32 } } }
+        if h1 { tip = "Harm living entities struck by a falling tree.".clone() }
+
+        let (c2, h2) = draw_bool_row(th, well_r, 2u64, "dt.c.stk", "Drop Sticks", cfg.drop_sticks, lh)
+        if c2 { act = .SetField { field_id: 2u8, val: if cfg.drop_sticks { 0i32 } else { 1i32 } } }
+        if h2 { tip = "Drop sticks for partial log wood volume.".clone() }
+
+        let gm_h: i32 = std.f64.floor(cfg.tree_growth_multiplier * 100.0f64 + 0.5f64).to_i32()
+        let (d3, h3) = draw_step_row(th, well_r, 3u64, "dt.c.gm", "Growth Multiplier", "${fmt_hundredths(cfg.tree_growth_multiplier)}x", lh)
+        if d3 != 0i32 { act = .SetField { field_id: 3u8, val: clamp_i32(gm_h + d3 * 25i32, 0i32, 1600i32) } }
+        if h3 { tip = "Scales random-tick tree growth speed.".clone() }
+
+        let hm_h: i32 = std.f64.floor(cfg.tree_harvest_multiplier * 100.0f64 + 0.5f64).to_i32()
+        let (d4, h4) = draw_step_row(th, well_r, 4u64, "dt.c.hm", "Harvest Multiplier", "${fmt_hundredths(cfg.tree_harvest_multiplier)}x", lh)
+        if d4 != 0i32 { act = .SetField { field_id: 4u8, val: clamp_i32(hm_h + d4 * 25i32, 0i32, 12800i32) } }
+        if h4 { tip = "Scales wood volume dropped when harvesting.".clone() }
+
+        let (d5, h5) = draw_step_row(th, well_r, 5u64, "dt.c.bmp", "Bone Meal Pulses", "${cfg.bone_meal_growth_pulses}", lh)
+        if d5 != 0i32 { act = .SetField { field_id: 5u8, val: clamp_i32(cfg.bone_meal_growth_pulses + d5, 1i32, 64i32) } }
+        if h5 { tip = "Growth pulses sent per bone meal application.".clone() }
+    } else if cur_tab == 1u8 {
+        let sd_h: i32 = std.f64.floor(cfg.leaves_seed_drop_rate * 100.0f64 + 0.5f64).to_i32()
+        let (d0, h0) = draw_step_row(th, well_r, 0u64, "dt.c.sdr", "Leaf Seed Drop Rate", "${fmt_hundredths(cfg.leaves_seed_drop_rate)}x", lh)
+        if d0 != 0i32 { act = .SetField { field_id: 8u8, val: clamp_i32(sd_h + d0 * 25i32, 0i32, 6400i32) } }
+        if h0 { tip = "Multiplier for seeds dropped from leaves.".clone() }
+
+        let pr_h: i32 = std.f64.floor(cfg.seed_plant_rate * 100.0f64 + 0.5f64).to_i32()
+        let (d1, h1) = draw_step_row(th, well_r, 1u64, "dt.c.spr", "Auto-Plant Chance", "${pr_h}%", lh)
+        if d1 != 0i32 { act = .SetField { field_id: 9u8, val: clamp_i32(pr_h + d1 * 10i32, 0i32, 100i32) } }
+        if h1 { tip = "Chance a dropped seed plants itself on soil.".clone() }
+
+        let (d2, h2) = draw_step_row(th, well_r, 2u64, "dt.c.ttl", "Seed Lifespan (t)", "${cfg.seed_time_to_live}", lh)
+        if d2 != 0i32 { act = .SetField { field_id: 10u8, val: clamp_i32(cfg.seed_time_to_live + d2 * 100i32, 20i32, 6000i32) } }
+        if h2 { tip = "Ticks before a dropped seed tries to plant.".clone() }
+
+        let (c3, h3) = draw_bool_row(th, well_r, 3u64, "dt.c.sof", "Plant Only in Forests", cfg.seed_only_forest, lh)
+        if c3 { act = .SetField { field_id: 11u8, val: if cfg.seed_only_forest { 0i32 } else { 1i32 } } }
+        if h3 { tip = "Restrict auto-planting to forest-like biomes.".clone() }
+
+        let (c4, h4) = draw_bool_row(th, well_r, 4u64, "dt.c.dsd", "Saplings Drop Seeds", cfg.dynamic_sapling_drops, lh)
+        if c4 { act = .SetField { field_id: 12u8, val: if cfg.dynamic_sapling_drops { 0i32 } else { 1i32 } } }
+        if h4 { tip = "Drop a seed when breaking a dynamic sapling.".clone() }
+
+        let (c5, h5) = draw_bool_row(th, well_r, 5u64, "dt.c.caf", "Climate Affects Fruit", cfg.climate_affects_fruits_and_pods, lh)
+        if c5 { act = .SetField { field_id: 13u8, val: if cfg.climate_affects_fruits_and_pods { 0i32 } else { 1i32 } } }
+        if h5 { tip = "Scale apple and cocoa growth by biome climate.".clone() }
+    } else if cur_tab == 2u8 {
+        let am_s: str = if cfg.axe_damage_mode == AXE_DMG_VANILLA { "VANILLA" } else if cfg.axe_damage_mode == AXE_DMG_VOLUME { "VOLUME" } else { "THICKNESS" }
+        let (c0, h0) = draw_cycle_row(th, well_r, 0u64, "dt.c.axe", "Axe Damage Mode", am_s, lh)
+        if c0 { act = .SetField { field_id: 14u8, val: ((cfg.axe_damage_mode + 1u8) % 3u8).to_i32() } }
+        if h0 { tip = "Durability cost when felling a tree with an axe.".clone() }
+
+        let (c1, h1) = draw_bool_row(th, well_r, 1u64, "dt.c.dbp", "Dirt Bucket Places Dirt", cfg.dirt_bucket_places_dirt, lh)
+        if c1 { act = .SetField { field_id: 15u8, val: if cfg.dirt_bucket_places_dirt { 0i32 } else { 1i32 } } }
+        if h1 { tip = "Right-click Dirt Bucket to place a dirt block.".clone() }
+
+        let (d2, h2) = draw_step_row(th, well_r, 2u64, "dt.c.msr", "Min Strip Radius", "${cfg.min_radius_for_strip}", lh)
+        if d2 != 0i32 { act = .SetField { field_id: 17u8, val: clamp_i32(cfg.min_radius_for_strip + d2, 0i32, 24i32) } }
+        if h2 { tip = "Minimum branch radius to strip (0 disables).".clone() }
+
+        let (c3, h3) = draw_bool_row(th, well_r, 3u64, "dt.c.srr", "Strip Shrinks Radius", cfg.enable_strip_radius_reduction, lh)
+        if c3 { act = .SetField { field_id: 18u8, val: if cfg.enable_strip_radius_reduction { 0i32 } else { 1i32 } } }
+        if h3 { tip = "Decrease branch radius by 1 when stripping.".clone() }
+
+        let (c4, h4) = draw_bool_row(th, well_r, 4u64, "dt.c.bmf", "Bone Meal Fruit", cfg.can_bone_meal_fruit, lh)
+        if c4 { act = .SetField { field_id: 19u8, val: if cfg.can_bone_meal_fruit { 0i32 } else { 1i32 } } }
+        if h4 { tip = "Allow bone meal on growing apples.".clone() }
+
+        let (c5, h5) = draw_bool_row(th, well_r, 5u64, "dt.c.bmpd", "Bone Meal Pods", cfg.can_bone_meal_pods, lh)
+        if c5 { act = .SetField { field_id: 20u8, val: if cfg.can_bone_meal_pods { 0i32 } else { 1i32 } } }
+        if h5 { tip = "Allow bone meal on growing cocoa pods.".clone() }
+    } else {
+        let (c0, h0) = draw_bool_row(th, well_r, 0u64, "dt.c.wg", "World Generation", cfg.world_gen, lh)
+        if c0 { act = .SetField { field_id: 21u8, val: if cfg.world_gen { 0i32 } else { 1i32 } } }
+        if h0 { tip = "Generate Poisson-disc dynamic trees in new chunks.".clone() }
+
+        let (c1, h1) = draw_bool_row(th, well_r, 1u64, "dt.c.pod", "Generate Podzol", cfg.generate_podzol, lh)
+        if c1 { act = .SetField { field_id: 22u8, val: if cfg.generate_podzol { 0i32 } else { 1i32 } } }
+        if h1 { tip = "Place podzol under generated mega spruce trees.".clone() }
+
+        let (c2, h2) = draw_bool_row(th, well_r, 2u64, "dt.c.rvs", "Replace Vanilla Saplings", cfg.replace_vanilla_saplings, lh)
+        if c2 { act = .SetField { field_id: 23u8, val: if cfg.replace_vanilla_saplings { 0i32 } else { 1i32 } } }
+        if h2 { tip = "Placing a vanilla sapling plants a dynamic one.".clone() }
+
+        let (c3, h3) = draw_bool_row(th, well_r, 3u64, "dt.c.dbr", "Dirt Bucket Recipes", cfg.generate_dirt_bucket_recipes, lh)
+        if c3 { act = .SetField { field_id: 24u8, val: if cfg.generate_dirt_bucket_recipes { 0i32 } else { 1i32 } } }
+        if h3 { tip = "Enable sapling and seed conversion crafting.".clone() }
+
+        let (c4, h4) = draw_bool_row(th, well_r, 4u64, "dt.c.msr2", "Mega Seed Recipe", cfg.generate_mega_seed_recipe, lh)
+        if c4 { act = .SetField { field_id: 25u8, val: if cfg.generate_mega_seed_recipe { 0i32 } else { 1i32 } } }
+        if h4 { tip = "Craft 4 seeds in a 2x2 grid into a mega seed.".clone() }
+
+        let sw_s: str = if cfg.swamp_oaks_in_water == SWAMP_SUNK { "SUNK" } else if cfg.swamp_oaks_in_water == SWAMP_DISABLED { "DISABLED" } else { "ROOTED" }
+        let (c5, h5) = draw_cycle_row(th, well_r, 5u64, "dt.c.sw", "Swamp Oaks in Water", sw_s, lh)
+        if c5 { act = .SetField { field_id: 26u8, val: ((cfg.swamp_oaks_in_water + 1u8) % 3u8).to_i32() } }
+        if h5 { tip = "How swamp oaks spawn on shallow water.".clone() }
+    }
+
+    // Footer: Reset + Done
+    let fy: f32 = py + ph - 28.0f32
+    let reset_r: marrow.Rect = marrow.rect(px + 8.0f32, fy, 84.0f32, 20.0f32)
+    let done_r: marrow.Rect = marrow.rect(px + pw - 92.0f32, fy, 84.0f32, 20.0f32)
+    if kit_vanilla.mc_button_sdk(th, "dt.cfg.reset", "Reset", true, reset_r) {
+        act = .SetField { field_id: 255u8, val: 0i32 }
+    }
+    if kit_vanilla.mc_button_sdk(th, "dt.cfg.done", "Done", true, done_r) {
+        act = .Close
+    }
+
+    // Crisp 1px-bordered hover hint bar centered below the panel (never overlaps rows or buttons)
+    if !tip.is_empty() && py + ph + 18.0f32 <= vh {
+        let tw: f32 = marrow.Ui.measure_text(tip, 0u8, 1.0f32, 0u8)
+        let bw: f32 = std.f32.floor(tw + 10.0f32)
+        let bx: f32 = std.f32.floor((vw - bw) * 0.5f32)
+        let by: f32 = py + ph + 4.0f32
+        gui_fill(marrow.rect(bx, by, bw, lh + 6.0f32), COL_TIP_BORDER)
+        gui_fill(marrow.rect(bx + 1.0f32, by + 1.0f32, bw - 2.0f32, lh + 4.0f32), COL_TIP_BG)
+        kit_vanilla.mc_label_sdk(th, "dt.cfg.tip", tip, bx + 5.0f32, by + 3.0f32)
+    }
+
+    act
+}

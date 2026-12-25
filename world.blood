@@ -1,0 +1,1669 @@
+namespace dynamictrees
+
+// Live world operations for Dynamic Trees (bounded, iterative, zero recursion):
+//   - `StateCache` with same-tick write-through overlay (eliminates stale mirror reads)
+//   - Branch placement with 6-way sleeve sync, `trunk_shell` 3x3 sync, and dynamic hardness
+//   - Iterative `NodeInspector` traversals: `find_root_node`, `encode_tree_jocode`,
+//     `encode_roots_jocode`, `grow_pulse`, `fell_from_node`, `kill_tree`
+//   - Sapling planting & transition, leaf hydration aging, soil random tick & spread
+//   - Axe stripping, `DendroPotion` substances, bone meal, fruit/pod harvest, potted saplings
+
+/// Maximum cached `state_id -> StateTag` entries before clearing.
+priv const CACHE_MAX_TAGS: u64 = 16_384u64
+/// Maximum cached `name -> state_id` entries before clearing.
+priv const CACHE_MAX_IDS: u64 = 16_384u64
+
+/// Cached block-state resolver plus same-tick write-through overlay.
+pub struct StateCache {
+    /// `state_id -> StateTag`.
+    pub by_id: Map<u32, StateTag>
+    /// `xxh64(state_name) -> state_id` (`0xFFFF_FFFF` = confirmed missing).
+    pub by_name: Map<u64, u32>
+    /// Same-tick write-through overlay so queued `set_block` writes are visible immediately.
+    pub overlay: Map<PosKey, u32>
+    /// Server tick when `overlay` was last populated.
+    pub overlay_tick: u64
+    /// Cached `raw_biome_id -> BiomeProfile`.
+    pub biomes: Vec<BiomeProfile>
+    /// Cached `raw_biome_id -> canonical biome name`.
+    pub biome_names: Vec<str>
+    /// Cached `falling_tree` entity `def_id` (`0xFFFF_FFFF` = unresolved).
+    pub ent_falling_def: u32
+    /// Cached `lingering_effector` entity `def_id` (`0xFFFF_FFFF` = unresolved).
+    pub ent_effector_def: u32
+}
+
+/// Creates an empty `StateCache`.
+pub fn state_cache_new() -> StateCache {
+    StateCache {
+        by_id: Map.new<u32, StateTag>(),
+        by_name: Map.new<u64, u32>(),
+        overlay: Map.new<PosKey, u32>(),
+        overlay_tick: 0u64,
+        biomes: Vec.new<BiomeProfile>(),
+        biome_names: Vec.new<str>(),
+        ent_falling_def: 0xFFFF_FFFFu32,
+        ent_effector_def: 0xFFFF_FFFFu32,
+    }
+}
+
+/// Clears all cached block-state, overlay, and biome entries (called on world load).
+pub fn state_cache_clear(mut c: StateCache) {
+    c.by_id = Map.new<u32, StateTag>()
+    c.by_name = Map.new<u64, u32>()
+    c.overlay = Map.new<PosKey, u32>()
+    c.overlay_tick = 0u64
+    c.biomes.clear()
+    c.biome_names.clear()
+    c.ent_falling_def = 0xFFFF_FFFFu32
+    c.ent_effector_def = 0xFFFF_FFFFu32
+}
+
+/// Expires the write-through overlay when advancing to a new server tick.
+pub fn state_cache_begin_tick(mut c: StateCache, tick: u64) {
+    if tick != c.overlay_tick && !c.overlay.is_empty() {
+        c.overlay = Map.new<PosKey, u32>()
+    }
+    c.overlay_tick = tick
+}
+
+/// Refreshes the biome registry ID table from `marrow.Data.registry_ids`.
+pub fn state_cache_refresh_biomes(mut c: StateCache) needs { marrow.Data } {
+    c.biomes.clear()
+    c.biome_names.clear()
+    let reg_h: u64 = marrow.channel_hash("minecraft:worldgen/biome")
+    let probe: [u8; 0] = []
+    let need: i64 = marrow.Data.registry_ids(reg_h, mut probe)
+    if need <= 0i64 || need > 262_144i64 {
+        return
+    }
+    let buf: Vec<u8> = Vec.with_capacity<u8>(need.to_u64())
+    let k: u64 = 0u64
+    while k < need.to_u64() {
+        buf.push(0u8)
+        k += 1u64
+    }
+    let sl: [u8] = buf.items.slice_mut(0u64, need.to_u64())
+    let got: i64 = marrow.Data.registry_ids(reg_h, mut sl)
+    if got <= 0i64 {
+        return
+    }
+    let n: u64 = if got.to_u64() > buf.len() { buf.len() } else { got.to_u64() }
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i <= n {
+        if i == n || buf[i] == '\n' || buf[i] == 0u8 {
+            if i > start {
+                let nm: str = std.text.from_utf8_slice(buf.view_of()[start..i]) ?? "".clone()
+                c.biomes.push(biome_profile_for_id(nm))
+                c.biome_names.push(move nm)
+            }
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+}
+
+/// Looks up the `BiomeProfile` at `(dim, x, y, z)`.
+pub fn biome_profile_at(c: StateCache, dim: i32, x: i32, y: i32, z: i32) -> BiomeProfile needs { marrow.WorldRead } {
+    let bid: u64 = marrow.WorldRead.biome_at(dim, x, y, z).to_u64()
+    if bid < c.biomes.len() {
+        c.biomes[bid]
+    } else {
+        biome_profile_empty()
+    }
+}
+
+/// Looks up the canonical biome ID string at `(dim, x, y, z)`.
+pub fn biome_name_at(c: StateCache, dim: i32, x: i32, y: i32, z: i32) -> str needs { marrow.WorldRead } {
+    let bid: u64 = marrow.WorldRead.biome_at(dim, x, y, z).to_u64()
+    if bid < c.biome_names.len() {
+        c.biome_names[bid].clone()
+    } else {
+        "".clone()
+    }
+}
+
+/// Resolves a canonical `BlockState` name string to its runtime `state_id` (cached).
+pub fn resolve_state_id(mut c: StateCache, name: str) -> Option<u32> needs { marrow.WorldRead } {
+    let h: u64 = marrow.channel_hash(name)
+    if c.by_name.lookup(h) is .Some(v) {
+        return if v == 0xFFFF_FFFFu32 { .None } else { .Some(v) }
+    }
+    if c.by_name.len() >= CACHE_MAX_IDS {
+        c.by_name = Map.new<u64, u32>()
+    }
+    match marrow.WorldRead.block_state_id(name) {
+        .Some(sid) => {
+            c.by_name.insert(h, sid)
+            .Some(sid)
+        },
+        .None => {
+            c.by_name.insert(h, 0xFFFF_FFFFu32)
+            .None
+        },
+    }
+}
+
+/// Decodes `state_id` into a cached `StateTag`.
+pub fn tag_of_state(mut c: StateCache, sid: u32) -> StateTag needs { marrow.WorldRead } {
+    if sid == 0u32 {
+        return state_tag_air()
+    }
+    if c.by_id.lookup(sid) is .Some(t) {
+        return t
+    }
+    let buf: [u8; 256] = [0u8; 256]
+    let rc: i64 = marrow.WorldRead.block_state_name(sid, mut buf)
+    let tag: StateTag = if rc <= 0i64 {
+        state_tag_other()
+    } else {
+        let n: u64 = if rc.to_u64() > buf.len() { buf.len() } else { rc.to_u64() }
+        let s: str = std.text.from_utf8_slice(buf[0u64..n]) ?? "".clone()
+        parse_state_tag(s)
+    }
+    if c.by_id.len() >= CACHE_MAX_TAGS {
+        c.by_id = Map.new<u32, StateTag>()
+    }
+    c.by_id.insert(sid, tag)
+    tag
+}
+
+/// Reads the runtime `state_id` at `(dim, p)`, consulting the same-tick overlay first.
+pub fn wt_get_id(c: StateCache, dim: i32, p: Pos3) -> u32 needs { marrow.WorldRead } {
+    let k: PosKey = pos_key(dim, p.x, p.y, p.z)
+    if c.overlay.lookup(k) is .Some(sid) {
+        return sid
+    }
+    marrow.WorldRead.get_block(dim, p.x, p.y, p.z)
+}
+
+/// Reads the decoded `StateTag` at `(dim, p)`.
+pub fn wt_get_tag(mut c: StateCache, dim: i32, p: Pos3) -> StateTag needs { marrow.WorldRead } {
+    let sid: u32 = wt_get_id(c, dim, p)
+    tag_of_state(mut c, sid)
+}
+
+/// Writes `sid` at `(dim, p)` and updates the same-tick overlay.
+pub fn wt_set_id(mut c: StateCache, dim: i32, p: Pos3, sid: u32) needs { marrow.WorldWrite } {
+    let k: PosKey = pos_key(dim, p.x, p.y, p.z)
+    if c.overlay.len() < 32_768u64 {
+        c.overlay.insert(k, sid)
+    }
+    marrow.WorldWrite.set_block(dim, p.x, p.y, p.z, sid)
+}
+
+/// Resolves `name` and writes it at `(dim, p)`. Returns `true` if resolved and written.
+pub fn wt_set_name(mut c: StateCache, dim: i32, p: Pos3, name: str) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(sid) = resolve_state_id(mut c, name) else {
+        return false
+    }
+    wt_set_id(mut c, dim, p, sid)
+    true
+}
+
+/// Spawns `count` of `item_hash` (split into stacks of `<= 64`) at `pos`.
+pub fn drop_items_split(dim: i32, pos: marrow.Vec3d, item_hash: u64, count: u32, meta_id: u32) needs { marrow.WorldWrite } {
+    if item_hash == 0u64 || count == 0u32 {
+        return
+    }
+    let rem: u32 = count
+    let zero_v: marrow.Vec3d = marrow.Vec3d { x: 0.0f64, y: 0.08f64, z: 0.0f64 }
+    while rem > 0u32 {
+        let take: u32 = if rem > 64u32 { 64u32 } else { rem }
+        let sh: marrow.StackHandle = make_stack(item_hash, take.to_i64(), meta_id)
+        let _: bool = marrow.WorldWrite.drop_item_ex(dim, pos, zero_v, sh, 10i32)
+        rem -= take
+    }
+}
+
+/// Helper: center `Vec3d` of block `p`.
+@budget(max_heap_allocs: 0)
+pub fn block_center(p: Pos3) -> marrow.Vec3d {
+    marrow.Vec3d { x: p.x.to_f64() + 0.5f64, y: p.y.to_f64() + 0.5f64, z: p.z.to_f64() + 0.5f64 }
+}
+
+/// Appends `(item_hash, count)` into `drops`, merging with any matching existing entry.
+pub fn push_pending_drop(mut drops: Vec<PendingDrop>, item_hash: u64, count: u32) {
+    if item_hash == 0u64 || count == 0u32 {
+        return
+    }
+    let i: u64 = 0u64
+    while i < drops.len() {
+        if drops[i].item_hash == item_hash {
+            let sum: u64 = drops[i].count.to_u64() + count.to_u64()
+            drops[i] = PendingDrop { item_hash, count: if sum > 65_535u64 { 65_535u32 } else { sum.to_u32() } }
+            return
+        }
+        i += 1u64
+    }
+    if drops.len() < MAX_FALL_DROPS {
+        drops.push(PendingDrop { item_hash, count })
+    }
+}
+
+/// Computes the 6-bit sleeve connection mask for a branch of `(fam, radius)` at `(dim, p)`.
+pub fn compute_branch_conn_mask(mut c: StateCache, dim: i32, p: Pos3, fam: u8, radius: u8) -> u8 needs { marrow.WorldRead } {
+    if radius >= 8u8 {
+        return 0u8
+    }
+    let mask: u8 = 0u8
+    let d: u8 = 0u8
+    while d < 6u8 {
+        let nt: StateTag = wt_get_tag(mut c, dim, pos_step(p, d))
+        let nr: u8 = state_tag_conn_radius(nt, fam, d)
+        if branch_conn_should_draw(radius, nr, d) {
+            mask = mask | (1u8 << d)
+        }
+        d += 1u8
+    }
+    mask
+}
+
+/// Computes the 6-bit sleeve connection mask for a mangrove aerial root at `(dim, p)`.
+pub fn compute_aerial_conn_mask(mut c: StateCache, dim: i32, p: Pos3, radius: u8) -> u8 needs { marrow.WorldRead } {
+    if radius >= 8u8 {
+        return 0u8
+    }
+    let mask: u8 = 0u8
+    let d: u8 = 0u8
+    while d < 6u8 {
+        let nt: StateTag = wt_get_tag(mut c, dim, pos_step(p, d))
+        let nr: u8 = if nt.kind == SK_AERIAL_ROOT {
+            nt.val
+        } else if nt.kind == SK_ROOTY && nt.idx == SOIL_IDX_AERIAL_ROOTS {
+            if nt.aux > 0u8 { nt.aux } else { 4u8 }
+        } else if nt.kind == SK_BRANCH && nt.idx == FAM_MANGROVE && d == DIR_UP {
+            nt.val
+        } else if (nt.kind == SK_VANILLA_SOIL || nt.kind == SK_ROOTY) && d == DIR_DOWN {
+            8u8
+        } else {
+            0u8
+        }
+        if branch_conn_should_draw(radius, nr, d) {
+            mask = mask | (1u8 << d)
+        }
+        d += 1u8
+    }
+    mask
+}
+
+/// Refreshes the connection mask of a single existing branch or aerial root at `(dim, p)`.
+pub fn refresh_conn_at(mut c: StateCache, dim: i32, p: Pos3) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let t: StateTag = wt_get_tag(mut c, dim, p)
+    if t.kind == SK_BRANCH {
+        let nm: u8 = compute_branch_conn_mask(mut c, dim, p, t.idx, t.val)
+        let want: u8 = if t.aux == 3u8 { nm & 3u8 } else { nm }
+        if want != t.mask {
+            let s: str = format_branch_state(t.idx, t.aux, t.val, want, (t.flags & 1u8) != 0u8, t.flags)
+            let _: bool = wt_set_name(mut c, dim, p, s)
+        }
+    } else if t.kind == SK_AERIAL_ROOT {
+        let nm: u8 = compute_aerial_conn_mask(mut c, dim, p, t.val)
+        if nm != t.mask {
+            let s: str = format_aerial_root_state(t.idx == 1u8, t.val, t.aux, nm, (t.flags & 1u8) != 0u8)
+            let _: bool = wt_set_name(mut c, dim, p, s)
+        }
+    }
+}
+
+/// Refreshes the 6 orthogonal neighbors of `(dim, p)`.
+pub fn refresh_neighbor_conns(mut c: StateCache, dim: i32, p: Pos3) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let d: u8 = 0u8
+    while d < 6u8 {
+        refresh_conn_at(mut c, dim, pos_step(p, d))
+        d += 1u8
+    }
+}
+
+/// Places or clears the 8 surrounding `trunk_shell` blocks for a thick branch at `(dim, p)`.
+pub fn sync_trunk_shells(mut c: StateCache, dim: i32, p: Pos3, radius: u8) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let s: u8 = 0u8
+    while s < 8u8 {
+        let (dx, dz): (i32, i32) = surround_offset(s)
+        let sp: Pos3 = pos3(p.x + dx, p.y, p.z + dz)
+        let st: StateTag = wt_get_tag(mut c, dim, sp)
+        let toward_core: u8 = surround_opp(s)
+        if radius > 8u8 {
+            if state_tag_is_free(st) || (st.kind == SK_TRUNK_SHELL && st.idx == toward_core) {
+                let wl: bool = st.kind == SK_WATER || (st.kind == SK_TRUNK_SHELL && (st.flags & 1u8) != 0u8)
+                let _: bool = wt_set_name(mut c, dim, sp, format_shell_state(toward_core, radius, wl))
+            }
+        } else if st.kind == SK_TRUNK_SHELL && st.idx == toward_core {
+            wt_set_id(mut c, dim, sp, 0u32)
+        }
+        s += 1u8
+    }
+}
+
+/// Sets a branch block at `(dim, p)` (clamping `radius`, syncing `trunk_shell`s, and optionally
+/// syncing 6-way connections and dynamic break-speed override). Returns the actual placed radius.
+pub fn set_branch_at(
+    mut c: StateCache,
+    cfg: DtConfig,
+    dim: i32,
+    p: Pos3,
+    fam: u8,
+    variant: u8,
+    target_r: u8,
+    heart_flags: u8,
+    sync_neighbors: bool,
+    apply_hardness: bool,
+) -> u8 needs { marrow.WorldRead, marrow.WorldWrite } {
+    let max_r: u8 = family_spec(fam).max_radius
+    let r: u8 = if target_r < 1u8 { 1u8 } else if target_r > max_r { max_r } else { target_r }
+    let prev: StateTag = wt_get_tag(mut c, dim, p)
+    // If expanding past 8, ensure no hard solid blocks choke the 3x3 shell.
+    let actual_r: u8 = r
+    if actual_r > 8u8 {
+        let s: u8 = 0u8
+        while s < 8u8 {
+            let (dx, dz): (i32, i32) = surround_offset(s)
+            let st: StateTag = wt_get_tag(mut c, dim, pos3(p.x + dx, p.y, p.z + dz))
+            let ok: bool = state_tag_is_free(st) || st.kind == SK_LEAVES || st.kind == SK_SURFACE_ROOT
+                || (st.kind == SK_BRANCH && st.idx == fam)
+                || (st.kind == SK_TRUNK_SHELL && st.idx == surround_opp(s))
+            if !ok {
+                actual_r = 8u8
+                break
+            }
+            s += 1u8
+        }
+    }
+    let wl: bool = (prev.kind == SK_WATER && prev.val == 1u8) || ((prev.flags & 1u8) != 0u8 && prev.kind == SK_BRANCH)
+    let mask: u8 = if sync_neighbors { compute_branch_conn_mask(mut c, dim, p, fam, actual_r) } else { 0u8 }
+    let nm: str = format_branch_state(fam, variant, actual_r, mask, wl, heart_flags)
+    if !wt_set_name(mut c, dim, p, nm) {
+        return 0u8
+    }
+    if actual_r > 8u8 || (prev.kind == SK_BRANCH && prev.val > 8u8) {
+        sync_trunk_shells(mut c, dim, p, actual_r)
+    }
+    if sync_neighbors {
+        refresh_neighbor_conns(mut c, dim, p)
+    }
+    if apply_hardness {
+        let h: f32 = branch_hardness(2.0f32, actual_r, cfg.tree_hardness_multiplier, cfg.max_tree_hardness)
+        let mult: f32 = clamp_f32(2.0f32 / h, 0.05f32, 16.0f32)
+        let _: bool = marrow.set_pos_break_speed(dim, p.x, p.y, p.z, mult, 0u8)
+    }
+    actual_r
+}
+
+/// Places a `rooty_*` soil block at `(dim, p)` for `species_idx` with `fertility`, updating `store.root_species`.
+pub fn place_rooty_soil(
+    mut c: StateCache,
+    mut store: DtStore,
+    dim: i32,
+    p: Pos3,
+    species_idx: u8,
+    fertility: u8,
+    aerial_r: u8,
+) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    let sp: SpeciesSpec = species_spec(species_idx)
+    let cur: StateTag = wt_get_tag(mut c, dim, p)
+    let soil_idx: u8 = if sp.force_soil != IDX_NONE {
+        sp.force_soil
+    } else if cur.kind == SK_ROOTY {
+        cur.idx
+    } else if cur.kind == SK_VANILLA_SOIL {
+        cur.idx
+    } else if cur.kind == SK_WATER {
+        SOIL_IDX_WATER
+    } else if species_idx == SP_CRIMSON || species_idx == SP_MEGA_CRIMSON {
+        SOIL_IDX_CRIMSON_NYLIUM
+    } else if species_idx == SP_WARPED || species_idx == SP_MEGA_WARPED {
+        SOIL_IDX_WARPED_NYLIUM
+    } else {
+        SOIL_IDX_DIRT
+    }
+    let is_var: bool = family_spec(sp.family).common_species != species_idx
+    let wl: bool = cur.kind == SK_WATER || soil_idx == SOIL_IDX_WATER
+    let nm: str = format_rooty_state(soil_idx, fertility, is_var, aerial_r, wl)
+    if !wt_set_name(mut c, dim, p, nm) {
+        return false
+    }
+    let k: PosKey = pos_key(dim, p.x, p.y, p.z)
+    store.root_species.insert(k, species_idx)
+    true
+}
+
+/// Restores a `rooty_*` block at `(dim, p)` back to its primitive vanilla soil (or podzol if `to_podzol`).
+pub fn decay_rooty_soil(
+    mut c: StateCache,
+    mut store: DtStore,
+    dim: i32,
+    p: Pos3,
+    to_podzol: bool,
+) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let t: StateTag = wt_get_tag(mut c, dim, p)
+    let _ = store.root_species.remove(pos_key(dim, p.x, p.y, p.z))
+    if t.kind != SK_ROOTY {
+        return
+    }
+    if t.idx == SOIL_IDX_AERIAL_ROOTS {
+        wt_set_id(mut c, dim, p, 0u32)
+        return
+    }
+    let prim: str = if to_podzol && (t.idx == SOIL_IDX_DIRT || t.idx == SOIL_IDX_GRASS) {
+        "minecraft:podzol".clone()
+    } else {
+        "minecraft:${soil_prim_path(t.idx)}"
+    }
+    let _: bool = wt_set_name(mut c, dim, p, prim)
+}
+
+/// Returns the exact `Species` index of a tree rooted at `(dim, root_pos)`.
+pub fn get_exact_species(mut c: StateCache, store: DtStore, dim: i32, root_pos: Pos3) -> u8 needs { marrow.WorldRead } {
+    if store.root_species.lookup(pos_key(dim, root_pos.x, root_pos.y, root_pos.z)) is .Some(sp) {
+        if sp < SPECIES_COUNT {
+            return sp
+        }
+    }
+    let up: StateTag = wt_get_tag(mut c, dim, pos_step(root_pos, DIR_UP))
+    if up.kind == SK_BRANCH {
+        return family_spec(up.idx).common_species
+    }
+    let rt: StateTag = wt_get_tag(mut c, dim, root_pos)
+    if rt.kind == SK_ROOTY && rt.idx == SOIL_IDX_AERIAL_ROOTS {
+        return SP_MANGROVE
+    }
+    IDX_NONE
+}
+
+/// Resolves a `trunk_shell` position to its owning core `ThickBranchBlock` position.
+@budget(max_heap_allocs: 0)
+pub fn shell_core_pos(p: Pos3, tag: StateTag) -> Pos3 {
+    let (dx, dz): (i32, i32) = surround_offset(tag.idx)
+    pos3(p.x + dx, p.y, p.z + dz)
+}
+
+/// Bounded iterative BFS finding `(root_pos, local_root_dir_from_start)` starting at a branch,
+/// `trunk_shell`, or `rooty_*` block. Returns `.None` if orphaned or not part of a tree.
+pub fn find_root_node(mut c: StateCache, dim: i32, start_in: Pos3) -> Option<(Pos3, u8)> needs { marrow.WorldRead } {
+    let st0: StateTag = wt_get_tag(mut c, dim, start_in)
+    let start: Pos3 = if st0.kind == SK_TRUNK_SHELL { shell_core_pos(start_in, st0) } else { start_in }
+    let st: StateTag = if st0.kind == SK_TRUNK_SHELL { wt_get_tag(mut c, dim, start) } else { st0 }
+    if st.kind == SK_ROOTY {
+        return .Some((start, DIR_NONE))
+    }
+    if st.kind != SK_BRANCH && st.kind != SK_AERIAL_ROOT {
+        return .None
+    }
+    let fam: u8 = if st.kind == SK_BRANCH { st.idx } else { FAM_MANGROVE }
+    let visited: Set<Pos3> = Set.new<Pos3>()
+    let q_pos: Vec<Pos3> = Vec.with_capacity<Pos3>(64u64)
+    let q_first: Vec<u8> = Vec.with_capacity<u8>(64u64)
+    let _ = visited.insert(start)
+    q_pos.push(start)
+    q_first.push(DIR_NONE)
+    let head: u64 = 0u64
+    while head < q_pos.len() && q_pos.len() < MAX_NET_NODES {
+        let cur: Pos3 = q_pos[head]
+        let fd: u8 = q_first[head]
+        head += 1u64
+        let d: u8 = 0u8
+        while d < 6u8 {
+            let np: Pos3 = pos_step(cur, d)
+            if !visited.contains(np) {
+                let nt: StateTag = wt_get_tag(mut c, dim, np)
+                let first_d: u8 = if fd == DIR_NONE { d } else { fd }
+                if nt.kind == SK_ROOTY && (d == DIR_DOWN || nt.idx == SOIL_IDX_AERIAL_ROOTS) {
+                    return .Some((np, first_d))
+                }
+                if (nt.kind == SK_BRANCH && nt.idx == fam) || (st.kind == SK_AERIAL_ROOT && nt.kind == SK_AERIAL_ROOT) {
+                    let _ = visited.insert(np)
+                    q_pos.push(np)
+                    q_first.push(first_d)
+                }
+            }
+            d += 1u8
+        }
+    }
+    .None
+}
+
+/// Encodes the live branch network rooted at `(dim, root_pos)` into an upstream `JoCode` string.
+pub fn encode_tree_jocode(mut c: StateCache, dim: i32, root_pos: Pos3, facing: u8, roots_mode: bool) -> str needs { marrow.WorldRead } {
+    let first_dir: u8 = if roots_mode { DIR_DOWN } else { DIR_UP }
+    let first_pos: Pos3 = pos_step(root_pos, first_dir)
+    let ft: StateTag = wt_get_tag(mut c, dim, first_pos)
+    if !roots_mode && ft.kind != SK_BRANCH {
+        return "".clone()
+    }
+    let fam: u8 = if ft.kind == SK_BRANCH { ft.idx } else { FAM_MANGROVE }
+    let visited: Set<Pos3> = Set.new<Pos3>()
+    let links: Vec<CoderLink> = Vec.with_capacity<CoderLink>(64u64)
+    let positions: Vec<Pos3> = Vec.with_capacity<Pos3>(64u64)
+    let empty_ch: [u32; 6] = [0xFFFF_FFFFu32; 6]
+    let _ = visited.insert(root_pos)
+    links.push(CoderLink { children: empty_ch, forks: 0u8 })
+    positions.push(root_pos)
+
+    // Iterative DFS matching CoderNode traversal order.
+    let stack: Vec<u32> = Vec.with_capacity<u32>(64u64)
+    stack.push(0u32)
+    while !stack.is_empty() && links.len() < MAX_NET_NODES {
+        let ni: u32 = stack.pop() ?? 0u32
+        let cp: Pos3 = positions[ni.to_u64()]
+        let ch_arr: [u32; 6] = links[ni.to_u64()].children
+        let ch_cnt: u8 = 0u8
+        let d: u8 = 0u8
+        while d < 6u8 {
+            // From root node, only step UP for canopy (or non-UP for aerial roots).
+            let allow: bool = if ni == 0u32 {
+                if roots_mode { d != DIR_UP } else { d == DIR_UP }
+            } else {
+                true
+            }
+            if allow {
+                let np: Pos3 = pos_step(cp, d)
+                if !visited.contains(np) {
+                    let nt: StateTag = wt_get_tag(mut c, dim, np)
+                    let ok: bool = if roots_mode {
+                        nt.kind == SK_AERIAL_ROOT
+                    } else {
+                        nt.kind == SK_BRANCH && nt.idx == fam
+                    }
+                    if ok && links.len() < MAX_NET_NODES {
+                        let _ = visited.insert(np)
+                        let cid: u32 = links.len().to_u32()
+                        links.push(CoderLink { children: empty_ch, forks: 0u8 })
+                        positions.push(np)
+                        ch_arr[d.to_u64()] = cid
+                        ch_cnt += 1u8
+                        stack.push(cid)
+                    }
+                }
+            }
+            d += 1u8
+        }
+        let forks: u8 = if ch_cnt > 1u8 { ch_cnt - 1u8 } else { 0u8 }
+        links[ni.to_u64()] = CoderLink { children: ch_arr, forks }
+    }
+    if links.len() <= 1u64 {
+        return "".clone()
+    }
+    jocode_compile_links(mut links, facing)
+}
+
+/// Plants a `DynamicSaplingBlock` for `species_idx` at `(dim, sap_pos)` (checking soil at `sap_pos.below()`).
+pub fn plant_sapling(
+    mut c: StateCache,
+    dim: i32,
+    sap_pos: Pos3,
+    species_idx_in: u8,
+) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    if species_idx_in >= SPECIES_COUNT {
+        return false
+    }
+    let bname: str = biome_name_at(c, dim, sap_pos.x, sap_pos.y, sap_pos.z)
+    let sp_idx: u8 = species_biome_override(species_idx_in, bname)
+    let sp: SpeciesSpec = species_spec(sp_idx)
+    if sp.sapling_idx == IDX_NONE {
+        return false
+    }
+    let here: StateTag = wt_get_tag(mut c, dim, sap_pos)
+    if here.kind != SK_AIR && here.kind != SK_REPLACEABLE {
+        return false
+    }
+    let below: StateTag = wt_get_tag(mut c, dim, pos_step(sap_pos, DIR_DOWN))
+    let smask: u16 = state_tag_soil_mask(below)
+    if !species_accepts_soil(sp_idx, smask, false) {
+        return false
+    }
+    // Don't plant directly on an existing rooty block.
+    if below.kind == SK_ROOTY {
+        return false
+    }
+    wt_set_name(mut c, dim, sap_pos, "dynamictrees:${sapling_block_path(sp.sapling_idx)}")
+}
+
+/// Checks if `p` is clear of same-family branches on all sides except `except_dir` (prevents frankentree loops).
+pub fn is_clear_of_branches(mut c: StateCache, dim: i32, p: Pos3, except_dir: u8) -> bool needs { marrow.WorldRead } {
+    let d: u8 = 0u8
+    while d < 6u8 {
+        if d != except_dir {
+            let nt: StateTag = wt_get_tag(mut c, dim, pos_step(p, d))
+            if nt.kind == SK_BRANCH || nt.kind == SK_ROOTY {
+                return false
+            }
+        }
+        d += 1u8
+    }
+    true
+}
+
+/// Places a leaf block at `(dim, p)` if air/replaceable and light/smother/ground checks pass.
+pub fn try_place_leaf(
+    mut c: StateCache,
+    dim: i32,
+    p: Pos3,
+    leaves_idx: u8,
+    hydro: u8,
+    check_light: bool,
+    mut rng: Rng,
+) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    if leaves_idx >= LEAVES_BLOCK_COUNT || hydro == 0u8 {
+        return false
+    }
+    let cur: StateTag = wt_get_tag(mut c, dim, p)
+    if cur.kind != SK_AIR && cur.kind != SK_REPLACEABLE {
+        return false
+    }
+    let ls: LeavesSpec = leaves_spec(leaves_idx)
+    if !ls.can_grow_on_ground {
+        let bl: StateTag = wt_get_tag(mut c, dim, pos_step(p, DIR_DOWN))
+        if bl.kind == SK_VANILLA_SOIL || bl.kind == SK_ROOTY {
+            return false
+        }
+    }
+    if check_light && ls.light_req > 0u8 {
+        let (bl, sl): (u8, u8) = marrow.WorldRead.light_at(dim, p.x, p.y, p.z)
+        let mx: u8 = if bl > sl { bl } else { sl }
+        if mx + 2u8 < ls.light_req {
+            return false
+        }
+    }
+    let use_lv: u8 = if leaves_idx == LV_AZALEA && rng_next_f32(mut rng) < 0.35f32 {
+        LV_FLOWERING_AZALEA
+    } else {
+        leaves_idx
+    }
+    wt_set_name(mut c, dim, p, format_leaves_state(use_lv, hydro, false, false))
+}
+
+/// Stamps a small hydration ring of leaves around a newly created twig at `(dim, p)`.
+pub fn surround_twig_with_leaves(
+    mut c: StateCache,
+    dim: i32,
+    p: Pos3,
+    leaves_idx: u8,
+    check_light: bool,
+    mut rng: Rng,
+) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if leaves_idx >= LEAVES_BLOCK_COUNT {
+        return
+    }
+    let ls: LeavesSpec = leaves_spec(leaves_idx)
+    let ck: u8 = ls.cell_kit
+    let dims: ClusterDims = cluster_dims(ck)
+    let dy: i32 = -dims.cy
+    while dy < dims.ly - dims.cy {
+        let dz: i32 = -dims.cz
+        while dz < dims.lz - dims.cz {
+            let dx: i32 = -dims.cx
+            while dx < dims.lx - dims.cx {
+                let h: u8 = cluster_voxel(ck, dx, dy, dz)
+                // On live twig growth, place inner high-hydration shell immediately; outer grows via pulses/aging.
+                if h >= 2u8 || (ck == CK_CONIFER && h >= 1u8) || (ck == CK_NETHER_FUNGUS && h >= 2u8) {
+                    let _ = try_place_leaf(mut c, dim, pos3(p.x + dx, p.y + dy, p.z + dz), leaves_idx, h, check_light, mut rng)
+                }
+                dx += 1i32
+            }
+            dz += 1i32
+        }
+        dy += 1i32
+    }
+}
+
+/// Transitions a `DynamicSaplingBlock` at `(dim, sap_pos)` into a young dynamic tree
+/// (`rooty_*` with fertility `15` + 1 twig branch + crown leaves).
+pub fn transition_sapling_to_tree(
+    mut c: StateCache,
+    mut store: DtStore,
+    cfg: DtConfig,
+    dim: i32,
+    sap_pos: Pos3,
+    species_idx: u8,
+    mut rng: Rng,
+) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    if species_idx >= SPECIES_COUNT {
+        return false
+    }
+    let root_pos: Pos3 = pos_step(sap_pos, DIR_DOWN)
+    let below: StateTag = wt_get_tag(mut c, dim, root_pos)
+    let smask: u16 = state_tag_soil_mask(below)
+    if !species_accepts_soil(species_idx, smask, false) {
+        return false
+    }
+    let soil_idx: u8 = if below.kind == SK_VANILLA_SOIL || below.kind == SK_ROOTY { below.idx } else if below.kind == SK_WATER { SOIL_IDX_WATER } else { IDX_NONE }
+    if !species_can_grow_on_soil_idx(species_idx, soil_idx) {
+        return false
+    }
+    let above: StateTag = wt_get_tag(mut c, dim, pos_step(sap_pos, DIR_UP))
+    if !state_tag_is_free(above) && above.kind != SK_LEAVES {
+        return false
+    }
+    let sp: SpeciesSpec = species_spec(species_idx)
+    let fs: FamilySpec = family_spec(sp.family)
+    if !place_rooty_soil(mut c, mut store, dim, root_pos, species_idx, MAX_FERTILITY, fs.primary_thickness) {
+        return false
+    }
+    let placed: u8 = set_branch_at(mut c, cfg, dim, sap_pos, sp.family, 0u8, fs.primary_thickness, 0u8, true, true)
+    if placed == 0u8 {
+        decay_rooty_soil(mut c, mut store, dim, root_pos, false)
+        return false
+    }
+    let def_h: u8 = cell_default_hydro(leaves_spec(sp.leaves).cell_kit)
+    let _ = try_place_leaf(mut c, dim, pos_step(sap_pos, DIR_UP), sp.leaves, def_h, false, mut rng)
+    let d: u8 = 2u8
+    while d < 6u8 {
+        let _ = try_place_leaf(mut c, dim, pos_step(sap_pos, d), sp.leaves, def_h, false, mut rng)
+        d += 1u8
+    }
+    true
+}
+
+/// Computes the solved `CellKit` hydration (`0..=7`) for a leaf of `leaves_idx` at `(dim, p)`.
+pub fn solve_leaf_hydration(mut c: StateCache, dim: i32, p: Pos3, leaves_idx: u8) -> u8 needs { marrow.WorldRead } {
+    let ls: LeavesSpec = leaves_spec(leaves_idx)
+    let inc: [u8; 6] = [0u8; 6]
+    let d: u8 = 0u8
+    while d < 6u8 {
+        let np: Pos3 = pos_step(p, d)
+        let nt: StateTag = wt_get_tag(mut c, dim, np)
+        let opp: u8 = dir_opp(d)
+        if nt.kind == SK_BRANCH && nt.idx == ls.family && nt.aux != 1u8 {
+            let meta: u8 = if ls.cell_kit == CK_CONIFER && wt_get_tag(mut c, dim, pos_step(np, DIR_UP)).kind != SK_BRANCH {
+                CELL_META_TOP_BRANCH
+            } else {
+                0u8
+            }
+            inc[d.to_u64()] = cell_branch_value_from_side(ls.cell_kit, nt.val, meta, opp)
+        } else if nt.kind == SK_LEAVES && leaves_spec(nt.idx).family == ls.family {
+            inc[d.to_u64()] = cell_leaf_value_from_side(ls.cell_kit, nt.val, opp)
+        }
+        d += 1u8
+    }
+    cell_solve(ls.cell_kit, inc)
+}
+
+/// Ages a single `DynamicLeavesBlock` at `(dim, p)` (recomputes hydration, expands to air, or decays).
+pub fn age_leaf(
+    mut c: StateCache,
+    cfg: DtConfig,
+    dim: i32,
+    p: Pos3,
+    mut rng: Rng,
+) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let t: StateTag = wt_get_tag(mut c, dim, p)
+    if t.kind != SK_LEAVES || (t.flags & 2u8) != 0u8 {
+        return
+    }
+    let ls: LeavesSpec = leaves_spec(t.idx)
+    // Check smothering (too many leaves stacked directly above).
+    if ls.smother > 0u8 {
+        let above_cnt: u8 = 0u8
+        let sy: i32 = 1i32
+        while sy <= ls.smother.to_i32() + 1i32 {
+            let at: StateTag = wt_get_tag(mut c, dim, pos3(p.x, p.y + sy, p.z))
+            if at.kind == SK_LEAVES {
+                above_cnt += 1u8
+            } else if at.kind == SK_AIR {
+                break
+            }
+            sy += 1i32
+        }
+        if above_cnt > ls.smother {
+            wt_set_id(mut c, dim, p, 0u32)
+            return
+        }
+    }
+    let new_h: u8 = solve_leaf_hydration(mut c, dim, p, t.idx)
+    if new_h == 0u8 {
+        wt_set_id(mut c, dim, p, 0u32)
+        // Occasional seed drop on natural decay.
+        if ls.seed_species != IDX_NONE {
+            let sp: SpeciesSpec = species_spec(ls.seed_species)
+            if sp.drop_seeds && sp.seed_idx != IDX_NONE {
+                let ch: f32 = clamp_f32((0.015625f64 * cfg.leaves_seed_drop_rate).to_f32(), 0.0f32, 1.0f32)
+                if rng_next_f32(mut rng) < ch {
+                    drop_items_split(dim, block_center(p), dt_hash(seed_item_path(sp.seed_idx)), 1u32, 0u32)
+                }
+            }
+        }
+        return
+    }
+    if new_h != t.val {
+        let _: bool = wt_set_name(mut c, dim, p, format_leaves_state(t.idx, new_h, false, (t.flags & 1u8) != 0u8))
+    }
+    // Try spreading outward to one random neighbor if hydration supports it.
+    if new_h >= 2u8 {
+        let d: u8 = rng_next_u32(mut rng, 6u32).to_u8()
+        let np: Pos3 = pos_step(p, d)
+        if wt_get_tag(mut c, dim, np).kind == SK_AIR {
+            let nh: u8 = solve_leaf_hydration(mut c, dim, np, t.idx)
+            if nh > 0u8 {
+                let _ = try_place_leaf(mut c, dim, np, t.idx, nh, true, mut rng)
+            }
+        }
+    }
+}
+
+@derive(Copy, Eq)
+priv struct GrowFrame {
+    pub pos: Pos3
+    pub from_dir: u8
+    pub chosen_dir: u8
+    pub in_trunk: bool
+}
+
+/// Sends one iterative `GrowSignal` pulse from `root_pos` up through the tree, growing a new
+/// twig/leaf and back-propagating `sqrt(areaAccum) + tapering` branch thickening.
+/// Returns `true` if the tree grew.
+pub fn grow_pulse(
+    mut c: StateCache,
+    mut store: DtStore,
+    cfg: DtConfig,
+    dim: i32,
+    root_pos: Pos3,
+    deplete_fertility: bool,
+    mut rng: Rng,
+) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    let rt: StateTag = wt_get_tag(mut c, dim, root_pos)
+    if rt.kind != SK_ROOTY {
+        return false
+    }
+    let sp_idx: u8 = get_exact_species(mut c, store, dim, root_pos)
+    if sp_idx == IDX_NONE {
+        return false
+    }
+    let sp: SpeciesSpec = species_spec(sp_idx)
+    let fs: FamilySpec = family_spec(sp.family)
+    let tree_pos: Pos3 = pos_step(root_pos, DIR_UP)
+    let first: StateTag = wt_get_tag(mut c, dim, tree_pos)
+    if first.kind != SK_BRANCH || first.idx != sp.family {
+        return false
+    }
+
+    // Compute energy with subtle deterministic height variation.
+    let hvar: f32 = ((coord_hash(root_pos.x, root_pos.y, root_pos.z, store.coord_xor) & 7u64).to_f32() - 3.0f32) * 0.5f32
+    let fert_bonus: f32 = if rt.val > 0u8 { 1.0f32 } else { 0.85f32 }
+    let start_energy: f32 = clamp_f32((sp.signal_energy + hvar) * fert_bonus, 2.0f32, 48.0f32)
+    let sig: GrowSignal = grow_signal_new(sp_idx, start_energy, DIR_UP)
+
+    let path: Vec<GrowFrame> = Vec.with_capacity<GrowFrame>(48u64)
+    let cur: Pos3 = tree_pos
+    let from_dir: u8 = DIR_DOWN
+    let max_steps: u64 = fs.max_signal_depth.to_u64()
+    let grew: bool = false
+    let tip_pos: Pos3 = tree_pos
+
+    while path.len() < max_steps {
+        if !grow_signal_step(mut sig) {
+            break
+        }
+        let ct: StateTag = wt_get_tag(mut c, dim, cur)
+        if ct.kind != SK_BRANCH || ct.idx != sp.family {
+            break
+        }
+        let in_trunk: bool = sig.num_turns == 0i32
+        // Populate 6-direction probability map.
+        let probs: [i32; 6] = [0i32; 6]
+        let d: u8 = 0u8
+        while d < 6u8 {
+            if d != from_dir {
+                let np: Pos3 = pos_step(cur, d)
+                let nt: StateTag = wt_get_tag(mut c, dim, np)
+                if nt.kind == SK_BRANCH && nt.idx == sp.family {
+                    probs[d.to_u64()] = nt.val.to_i32() + 2i32
+                } else if nt.kind == SK_LEAVES || nt.kind == SK_AIR || nt.kind == SK_REPLACEABLE {
+                    if is_clear_of_branches(mut c, dim, np, dir_opp(d)) {
+                        probs[d.to_u64()] = if nt.kind == SK_LEAVES { 2i32 } else { 1i32 }
+                    }
+                }
+            }
+            d += 1u8
+        }
+        apply_growth_logic_probs(sp, sig, cur, root_pos, store.coord_xor, mut probs)
+        let chosen: u8 = select_dir_weighted(probs, mut rng)
+        if chosen == DIR_NONE {
+            break
+        }
+        let was_trunk: bool = in_trunk
+        let _turned: bool = grow_signal_turn(mut sig, chosen)
+        apply_growth_logic_turn_energy(sp, was_trunk, chosen, mut sig)
+        if sig.energy <= 0.0f32 {
+            break
+        }
+        path.push(GrowFrame { pos: cur, from_dir, chosen_dir: chosen, in_trunk })
+        let np: Pos3 = pos_step(cur, chosen)
+        let nt: StateTag = wt_get_tag(mut c, dim, np)
+        if nt.kind == SK_BRANCH && nt.idx == sp.family {
+            from_dir = dir_opp(chosen)
+            cur = np
+        } else {
+            // Grow into air/leaves: spawn a new twig branch and surround it with leaves!
+            if is_clear_of_branches(mut c, dim, np, dir_opp(chosen)) {
+                let pr: u8 = set_branch_at(mut c, cfg, dim, np, sp.family, 0u8, fs.primary_thickness, 0u8, true, false)
+                if pr > 0u8 {
+                    surround_twig_with_leaves(mut c, dim, np, sp.leaves, false, mut rng)
+                    sig.radius = fs.primary_thickness.to_f32()
+                    grew = true
+                    tip_pos = np
+                }
+            }
+            break
+        }
+    }
+
+    // Back-propagate branch thickening along `path` (upstream `sqrt(areaAccum) + tapering`).
+    if grew {
+        let idx: u64 = path.len()
+        while idx > 0u64 {
+            idx -= 1u64
+            let fr: GrowFrame = path[idx]
+            let ct: StateTag = wt_get_tag(mut c, dim, fr.pos)
+            if ct.kind == SK_BRANCH && ct.idx == sp.family {
+                let area: f32 = sig.radius * sig.radius
+                let d: u8 = 0u8
+                while d < 6u8 {
+                    if d != fr.from_dir && d != fr.chosen_dir {
+                        let nt: StateTag = wt_get_tag(mut c, dim, pos_step(fr.pos, d))
+                        if nt.kind == SK_BRANCH && nt.idx == sp.family {
+                            let nr: f32 = nt.val.to_f32()
+                            area = area + nr * nr
+                        }
+                    }
+                    d += 1u8
+                }
+                let min_r: u8 = if ct.val > fs.secondary_thickness { ct.val } else { fs.secondary_thickness }
+                let (rf, target_r): (f32, u8) = inflate_radius(area, sp.tapering, min_r, sp.max_branch_radius, fr.in_trunk)
+                sig.radius = rf
+                if target_r > ct.val {
+                    let set_r: u8 = set_branch_at(mut c, cfg, dim, fr.pos, sp.family, ct.aux, target_r, ct.flags, true, true)
+                    if set_r < target_r {
+                        sig.choked = true
+                    }
+                    if fr.in_trunk && fr.pos.y - root_pos.y < sp.lowest_branch_height && set_r > fs.primary_thickness {
+                        let ld: u8 = 2u8
+                        while ld < 6u8 {
+                            let lp: Pos3 = pos_step(fr.pos, ld)
+                            if wt_get_tag(mut c, dim, lp).kind == SK_LEAVES {
+                                wt_set_id(mut c, dim, lp, 0u32)
+                            }
+                            ld += 1u8
+                        }
+                    }
+                }
+            }
+        }
+        // Post-grow fruit/pod chance on apple_oak and cocoa!
+        if (sp.features & GF_FRUIT_APPLE) != 0u32 && rng_next_f32(mut rng) < 0.25f32 {
+            let fp: Pos3 = pos3(tip_pos.x, tip_pos.y - 2i32, tip_pos.z)
+            if wt_get_tag(mut c, dim, pos_step(fp, DIR_UP)).kind == SK_LEAVES && wt_get_tag(mut c, dim, fp).kind == SK_AIR {
+                let _: bool = wt_set_name(mut c, dim, fp, "dynamictrees:apple[age=0]")
+            }
+        }
+        if (sp.features & GF_POD_COCOA) != 0u32 && rng_next_f32(mut rng) < 0.3f32 {
+            try_spawn_cocoa_on_trunk(mut c, dim, root_pos, 0u8, mut rng)
+        }
+        // Update aerial rooty soil radius to match trunk.
+        if rt.idx == SOIL_IDX_AERIAL_ROOTS {
+            let tr: u8 = wt_get_tag(mut c, dim, tree_pos).val
+            let ar: u8 = if tr > 8u8 { 8u8 } else if tr < 1u8 { 1u8 } else { tr }
+            let _: bool = wt_set_name(mut c, dim, root_pos, format_rooty_state(rt.idx, rt.val, (rt.flags & 2u8) != 0u8, ar, (rt.flags & 1u8) != 0u8))
+        }
+        // Voluntary seed drop chance.
+        if sp.drop_seeds && sp.seed_idx != IDX_NONE && cfg.voluntary_seed_drop_rate > 0.0f64 {
+            if rng_next_f32(mut rng) < cfg.voluntary_seed_drop_rate.to_f32() {
+                drop_items_split(dim, block_center(pos3(tip_pos.x, tip_pos.y - 1i32, tip_pos.z)), dt_hash(seed_item_path(sp.seed_idx)), 1u32, 0u32)
+            }
+        }
+    }
+
+    // Fertility depletion matching upstream `soilLongevity * (success ? 1 : 16)`.
+    if deplete_fertility && rt.val > 0u8 {
+        let lon: u32 = (if sp.soil_longevity < 1i32 { 1i32 } else { sp.soil_longevity }).to_u32() * (if grew { 1u32 } else { 16u32 })
+        if rng_next_u32(mut rng, lon) == 0u32 {
+            let nf: u8 = rt.val - 1u8
+            let _: bool = wt_set_name(mut c, dim, root_pos, format_rooty_state(rt.idx, nf, (rt.flags & 2u8) != 0u8, rt.aux, (rt.flags & 1u8) != 0u8))
+        }
+    }
+    grew
+}
+
+/// Attempts to attach a `dynamictrees:cocoa` pod to a `radius >= 4` jungle branch above `root_pos`.
+pub fn try_spawn_cocoa_on_trunk(mut c: StateCache, dim: i32, root_pos: Pos3, age: u8, mut rng: Rng) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let y: i32 = 2i32
+    while y <= 7i32 {
+        let bp: Pos3 = pos3(root_pos.x, root_pos.y + y, root_pos.z)
+        let bt: StateTag = wt_get_tag(mut c, dim, bp)
+        if bt.kind == SK_BRANCH && bt.idx == FAM_JUNGLE && bt.val >= 4u8 && bt.val <= 8u8 {
+            let d: u8 = 2u8 + rng_next_u32(mut rng, 4u32).to_u8()
+            let pp: Pos3 = pos_step(bp, d)
+            if wt_get_tag(mut c, dim, pp).kind == SK_AIR {
+                // Cocoa `facing` points toward the supporting branch.
+                let face: str = dir_name(dir_opp(d))
+                let a: u8 = if age > 2u8 { 2u8 } else { age }
+                let _: bool = wt_set_name(mut c, dim, pp, "dynamictrees:cocoa[age=${a},facing=${face},radius_offset=${bt.val}]")
+                return
+            }
+        }
+        y += 1i32
+    }
+}
+
+/// Sets the fertility (`0..=15`) on a `rooty_*` block at `(dim, root_pos)`.
+pub fn set_soil_fertility(mut c: StateCache, dim: i32, root_pos: Pos3, fert: u8) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    let t: StateTag = wt_get_tag(mut c, dim, root_pos)
+    if t.kind != SK_ROOTY {
+        return false
+    }
+    let f: u8 = if fert > MAX_FERTILITY { MAX_FERTILITY } else { fert }
+    wt_set_name(mut c, dim, root_pos, format_rooty_state(t.idx, f, (t.flags & 2u8) != 0u8, t.aux, (t.flags & 1u8) != 0u8))
+}
+
+/// Handles `randomTick` on a `rooty_*` soil block (decay if bare, spread, grow pulse, disease).
+pub fn random_tick_soil(
+    mut c: StateCache,
+    mut store: DtStore,
+    cfg: DtConfig,
+    dim: i32,
+    p: Pos3,
+    mut rng: Rng,
+) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let t: StateTag = wt_get_tag(mut c, dim, p)
+    if t.kind != SK_ROOTY {
+        return
+    }
+    let up: StateTag = wt_get_tag(mut c, dim, pos_step(p, DIR_UP))
+    if up.kind != SK_BRANCH {
+        decay_rooty_soil(mut c, mut store, dim, p, false)
+        return
+    }
+    // Spreadable rooty_dirt -> rooty_grass_block / rooty_mycelium when adjacent to grass/mycelium.
+    if t.idx == SOIL_IDX_DIRT && rng_next_u32(mut rng, 4u32) == 0u32 {
+        let d: u8 = 2u8 + rng_next_u32(mut rng, 4u32).to_u8()
+        let nt: StateTag = wt_get_tag(mut c, dim, pos_step(p, d))
+        if nt.kind == SK_VANILLA_SOIL && (nt.idx == SOIL_IDX_GRASS || nt.idx == SOIL_IDX_MYCELIUM) {
+            let _: bool = wt_set_name(mut c, dim, p, format_rooty_state(nt.idx, t.val, (t.flags & 2u8) != 0u8, 0u8, false))
+        }
+    }
+    let sp_idx: u8 = get_exact_species(mut c, store, dim, p)
+    if sp_idx == IDX_NONE {
+        return
+    }
+    let sp: SpeciesSpec = species_spec(sp_idx)
+    if t.val > 0u8 {
+        let suit: f32 = match marrow.WorldRead.biome_climate_at(dim, p.x, p.y, p.z) {
+            .Some(bc) => biome_suitability(sp_idx, bc.base_temp, bc.precipitation != 0u8, cfg.scale_biome_growth_rate),
+            .None => 0.8f32,
+        }
+        let rate: f32 = clamp_f32(sp.growth_rate * cfg.tree_growth_multiplier.to_f32() * suit, 0.0f32, 1.0f32)
+        if rng_next_f32(mut rng) < rate {
+            let _ = grow_pulse(mut c, mut store, cfg, dim, p, true, mut rng)
+        }
+    } else if cfg.disease_chance > 0.0f64 && rng_next_f32(mut rng) < cfg.disease_chance.to_f32() {
+        let _ = kill_tree(mut c, mut store, dim, p)
+    }
+}
+
+/// Result returned by `fell_from_node`.
+pub struct FellResult {
+    /// True if at least one branch was removed.
+    pub felled: bool
+    /// Cut branch radius (for `axeDamageMode`).
+    pub cut_radius: u8
+    /// Total raw felled wood voxels (before `treeHarvestMultiplier`).
+    pub raw_voxels: u64
+    /// Optional newly spawned falling tree index in `store.falling` (with its visual blocks).
+    pub spawned_id: u64
+    /// Visual blocks for `PKT_S2C_FALL_SPAWN` (empty if instant-dropped or none).
+    pub vis_blocks: Vec<FallBlock>
+}
+
+/// Clears any `SurfaceRootBlock`s connected to a felled trunk base.
+priv fn clear_surface_roots(mut c: StateCache, dim: i32, base: Pos3, fam: u8) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if !family_spec(fam).has_surface_root {
+        return
+    }
+    let q: Vec<Pos3> = Vec.with_capacity<Pos3>(16u64)
+    let d: u8 = 2u8
+    while d < 6u8 {
+        let np: Pos3 = pos_step(base, d)
+        let nt: StateTag = wt_get_tag(mut c, dim, np)
+        if nt.kind == SK_SURFACE_ROOT && nt.idx == fam {
+            q.push(np)
+        }
+        let np2: Pos3 = pos3(np.x + dir_dx(d), np.y, np.z + dir_dz(d))
+        let nt2: StateTag = wt_get_tag(mut c, dim, np2)
+        if nt2.kind == SK_SURFACE_ROOT && nt2.idx == fam {
+            q.push(np2)
+        }
+        d += 1u8
+    }
+    let head: u64 = 0u64
+    while head < q.len() && q.len() < 128u64 {
+        let cur: Pos3 = q[head]
+        head += 1u64
+        let ct: StateTag = wt_get_tag(mut c, dim, cur)
+        if ct.kind == SK_SURFACE_ROOT && ct.idx == fam {
+            wt_set_id(mut c, dim, cur, 0u32)
+            let hd: u8 = 2u8
+            while hd < 6u8 {
+                let np: Pos3 = pos_step(cur, hd)
+                if wt_get_tag(mut c, dim, np).kind == SK_SURFACE_ROOT {
+                    q.push(np)
+                }
+                hd += 1u8
+            }
+        }
+    }
+}
+
+/// Fells the branch subtree starting at `(dim, cut_in)` away from the root (pruning a side branch
+/// removes ONLY that subtree and leaves the trunk and neighboring trees intact!).
+/// Breaking the trunk base restores `rooty_*` to its primitive soil.
+pub fn fell_from_node(
+    mut c: StateCache,
+    mut store: DtStore,
+    cfg: DtConfig,
+    dim: i32,
+    cut_in: Pos3,
+    tool_dir_in: u8,
+    should_drop: bool,
+    fortune: u32,
+    silk_touch: bool,
+    mut rng: Rng,
+) -> FellResult needs { marrow.WorldRead, marrow.WorldWrite, marrow.Data } {
+    let empty: FellResult = FellResult { felled: false, cut_radius: 0u8, raw_voxels: 0u64, spawned_id: 0u64, vis_blocks: Vec.new<FallBlock>() }
+    let t0: StateTag = wt_get_tag(mut c, dim, cut_in)
+    let cut: Pos3 = if t0.kind == SK_TRUNK_SHELL { shell_core_pos(cut_in, t0) } else { cut_in }
+    let ct: StateTag = if t0.kind == SK_TRUNK_SHELL { wt_get_tag(mut c, dim, cut) } else { t0 }
+    if ct.kind != SK_BRANCH {
+        return move empty
+    }
+    let fam: u8 = ct.idx
+    let cut_r: u8 = ct.val
+    let tool_dir: u8 = if tool_dir_in >= 2u8 && tool_dir_in <= 5u8 { tool_dir_in } else { DIR_SOUTH }
+
+    // Locate root & the single neighbor direction leading back toward the root.
+    let (root_opt, root_dir): (Option<Pos3>, u8) = match find_root_node(mut c, dim, cut) {
+        .Some((rp, rd)) => (.Some(rp), rd),
+        .None => (.None, DIR_NONE),
+    }
+    let sp_idx: u8 = match root_opt {
+        .Some(rp) => {
+            let s: u8 = get_exact_species(mut c, store, dim, rp)
+            if s == IDX_NONE { family_spec(fam).common_species } else { s }
+        },
+        .None => family_spec(fam).common_species,
+    }
+    let sp: SpeciesSpec = species_spec(sp_idx)
+    let is_whole_tree: bool = match root_opt {
+        .Some(rp) => rp.x == cut.x && rp.y + 1i32 == cut.y && rp.z == cut.z,
+        .None => false,
+    }
+
+    // Collect all branch blocks in the subtree (never stepping back into `root_dir` from `cut`).
+    let visited: Set<Pos3> = Set.new<Pos3>()
+    let branches: Vec<Pos3> = Vec.with_capacity<Pos3>(64u64)
+    let branch_tags: Vec<StateTag> = Vec.with_capacity<StateTag>(64u64)
+    let branch_sids: Vec<u32> = Vec.with_capacity<u32>(64u64)
+    let _ = visited.insert(cut)
+    branches.push(cut)
+    branch_tags.push(ct)
+    branch_sids.push(wt_get_id(c, dim, cut))
+
+    let vol: NetVolume = net_volume_zero()
+    let mass_y_sum: f64 = 0.0f64
+    let mass_w_sum: f64 = 0.0f64
+    let max_dy: i32 = 0i32
+    let head: u64 = 0u64
+    while head < branches.len() {
+        let bp: Pos3 = branches[head]
+        let bt: StateTag = branch_tags[head]
+        head += 1u64
+        net_volume_add(mut vol, bt.val, bt.aux.to_u64())
+        let w: f64 = (bt.val.to_u32() * bt.val.to_u32()).to_f64()
+        let dy: i32 = bp.y - cut.y
+        if dy > max_dy { max_dy = dy }
+        mass_y_sum = mass_y_sum + (dy.to_f64() + 0.5f64) * w
+        mass_w_sum = mass_w_sum + w
+
+        if branches.len() < MAX_NET_NODES {
+            let d: u8 = 0u8
+            while d < 6u8 {
+                if !(head == 1u64 && d == root_dir) {
+                    let np: Pos3 = pos_step(bp, d)
+                    if !visited.contains(np) {
+                        let nsid: u32 = wt_get_id(c, dim, np)
+                        let nt: StateTag = tag_of_state(mut c, nsid)
+                        if nt.kind == SK_BRANCH && nt.idx == fam {
+                            // Guard against fused second tree: don't cross into a block whose DOWN is another rooty!
+                            let below_nt: StateTag = wt_get_tag(mut c, dim, pos_step(np, DIR_DOWN))
+                            if below_nt.kind != SK_ROOTY {
+                                let _ = visited.insert(np)
+                                branches.push(np)
+                                branch_tags.push(nt)
+                                branch_sids.push(nsid)
+                            }
+                        }
+                    }
+                }
+                d += 1u8
+            }
+        }
+    }
+
+    // Gather attached same-family leaves (BFS from felled twigs/branches up to distance 4,
+    // stopping before leaves hydrated by a surviving branch of the same family!).
+    let leaf_seen: Set<Pos3> = Set.new<Pos3>()
+    let leaves: Vec<Pos3> = Vec.with_capacity<Pos3>(128u64)
+    let leaf_dist: Vec<u8> = Vec.with_capacity<u8>(128u64)
+    let leaf_sids: Vec<u32> = Vec.with_capacity<u32>(128u64)
+    let leaf_tags: Vec<StateTag> = Vec.with_capacity<StateTag>(128u64)
+    let drops: Vec<PendingDrop> = Vec.new<PendingDrop>()
+
+    let bi: u64 = 0u64
+    while bi < branches.len() {
+        let bp: Pos3 = branches[bi]
+        let d: u8 = 0u8
+        while d < 6u8 {
+            let np: Pos3 = pos_step(bp, d)
+            if !visited.contains(np) && !leaf_seen.contains(np) && leaves.len() < MAX_FELL_LEAVES {
+                let nsid: u32 = wt_get_id(c, dim, np)
+                let nt: StateTag = tag_of_state(mut c, nsid)
+                if nt.kind == SK_LEAVES && leaves_spec(nt.idx).family == fam && (nt.flags & 2u8) == 0u8 {
+                    let _ = leaf_seen.insert(np)
+                    leaves.push(np)
+                    leaf_dist.push(1u8)
+                    leaf_sids.push(nsid)
+                    leaf_tags.push(nt)
+                } else if nt.kind == SK_COCOA {
+                    if should_drop && nt.val >= 2u8 {
+                        push_pending_drop(mut drops, dt_hash("cocoa_seed"), 1u32)
+                    }
+                    wt_set_id(mut c, dim, np, 0u32)
+                }
+            }
+            d += 1u8
+        }
+        bi += 1u64
+    }
+    let lhead: u64 = 0u64
+    while lhead < leaves.len() && leaves.len() < MAX_FELL_LEAVES {
+        let lp: Pos3 = leaves[lhead]
+        let ld: u8 = leaf_dist[lhead]
+        let lt: StateTag = leaf_tags[lhead]
+        lhead += 1u64
+        if ld < 4u8 {
+            let d: u8 = 0u8
+            while d < 6u8 {
+                let np: Pos3 = pos_step(lp, d)
+                if !leaf_seen.contains(np) && !visited.contains(np) && leaves.len() < MAX_FELL_LEAVES {
+                    let nsid: u32 = wt_get_id(c, dim, np)
+                    let nt: StateTag = tag_of_state(mut c, nsid)
+                    // Only pull leaves with strictly non-increasing hydration (won't steal a neighbor tree's crown!).
+                    if nt.kind == SK_LEAVES && leaves_spec(nt.idx).family == fam && (nt.flags & 2u8) == 0u8 && nt.val <= lt.val {
+                        let _ = leaf_seen.insert(np)
+                        leaves.push(np)
+                        leaf_dist.push(ld + 1u8)
+                        leaf_sids.push(nsid)
+                        leaf_tags.push(nt)
+                    }
+                }
+                d += 1u8
+            }
+        }
+    }
+
+    // Build visual snapshot (branches first, then leaves, up to MAX_FALLING_BLOCKS) and clear world blocks.
+    let vis: Vec<FallBlock> = Vec.with_capacity<FallBlock>(if branches.len() + leaves.len() > MAX_FALLING_BLOCKS { MAX_FALLING_BLOCKS } else { branches.len() + leaves.len() })
+    bi = 0u64
+    while bi < branches.len() {
+        let bp: Pos3 = branches[bi]
+        let bt: StateTag = branch_tags[bi]
+        let bsid: u32 = branch_sids[bi]
+        let dx: i32 = bp.x - cut.x
+        let dy: i32 = bp.y - cut.y
+        let dz: i32 = bp.z - cut.z
+        if vis.len() < MAX_FALLING_BLOCKS && dx >= -64i32 && dx <= 64i32 && dy >= -32i32 && dy <= 120i32 && dz >= -64i32 && dz <= 64i32 {
+            // Strip the cut-face connection sleeve on the root-most block so it doesn't poke below the pivot.
+            let use_sid: u32 = if bi == 0u64 && root_dir < 6u8 && (bt.mask & (1u8 << root_dir)) != 0u8 {
+                let cm: u8 = bt.mask & (0x3Fu8 ^ (1u8 << root_dir))
+                resolve_state_id(mut c, format_branch_state(bt.idx, bt.aux, bt.val, cm, false, bt.flags)) ?? bsid
+            } else {
+                bsid
+            }
+            vis.push(FallBlock { dx: dx.to_i8(), dy: dy.to_i8(), dz: dz.to_i8(), is_leaf: 0u8, state_id: use_sid })
+        }
+        if bt.val > 8u8 {
+            sync_trunk_shells(mut c, dim, bp, 1u8)
+        }
+        wt_set_id(mut c, dim, bp, 0u32)
+        bi += 1u64
+    }
+
+    let seed_chance_base: f32 = match fortune {
+        0u32 => 0.015625f32,
+        1u32 => 0.03125f32,
+        2u32 => 0.046875f32,
+        _ => 0.0625f32,
+    }
+    let seed_chance: f32 = clamp_f32((seed_chance_base.to_f64() * cfg.leaves_seed_drop_rate).to_f32(), 0.0f32, 1.0f32)
+    let li: u64 = 0u64
+    while li < leaves.len() {
+        let lp: Pos3 = leaves[li]
+        let lt: StateTag = leaf_tags[li]
+        let lsid: u32 = leaf_sids[li]
+        // Check for hanging apple directly below this leaf.
+        let ap: Pos3 = pos_step(lp, DIR_DOWN)
+        let at: StateTag = wt_get_tag(mut c, dim, ap)
+        if at.kind == SK_APPLE {
+            if should_drop && at.val >= 3u8 {
+                push_pending_drop(mut drops, mc_hash("apple"), 1u32)
+            }
+            wt_set_id(mut c, dim, ap, 0u32)
+        }
+        let dx: i32 = lp.x - cut.x
+        let dy: i32 = lp.y - cut.y
+        let dz: i32 = lp.z - cut.z
+        if vis.len() < MAX_FALLING_BLOCKS && dx >= -64i32 && dx <= 64i32 && dy >= -32i32 && dy <= 120i32 && dz >= -64i32 && dz <= 64i32 {
+            vis.push(FallBlock { dx: dx.to_i8(), dy: dy.to_i8(), dz: dz.to_i8(), is_leaf: 1u8, state_id: lsid })
+        }
+        if should_drop {
+            if leaves_spec(lt.idx).is_wart {
+                push_pending_drop(mut drops, mc_hash(leaves_prim_path(lt.idx)), 1u32)
+            } else if sp.drop_seeds && sp.seed_idx != IDX_NONE && rng_next_f32(mut rng) < seed_chance {
+                push_pending_drop(mut drops, dt_hash(seed_item_path(sp.seed_idx)), 1u32)
+            }
+        }
+        wt_set_id(mut c, dim, lp, 0u32)
+        li += 1u64
+    }
+
+    // Refresh surviving neighbor branch at `cut + root_dir` (and restore rooty soil if whole tree).
+    if root_dir < 6u8 {
+        refresh_conn_at(mut c, dim, pos_step(cut, root_dir))
+    }
+    if is_whole_tree {
+        if root_opt is .Some(rp) {
+            clear_surface_roots(mut c, dim, cut, fam)
+            decay_rooty_soil(mut c, mut store, dim, rp, false)
+        }
+    }
+
+    // Compute exact NetVolume -> log + stick drops (zero dupe, zero void).
+    let raw_vox: u64 = net_volume_total(vol)
+    let scaled: NetVolume = net_volume_scale(vol, cfg.tree_harvest_multiplier)
+    if should_drop {
+        let (n_logs, n_sticks): (u32, u32) = voxels_to_logs_and_sticks(scaled.slots[VOL_NORMAL] + scaled.slots[VOL_RESIN], cfg.drop_sticks)
+        let (s_logs, s_sticks): (u32, u32) = voxels_to_logs_and_sticks(scaled.slots[VOL_STRIPPED], cfg.drop_sticks)
+        push_pending_drop(mut drops, mc_hash(family_log_path(fam)), n_logs)
+        push_pending_drop(mut drops, mc_hash(family_stripped_log_path(fam)), s_logs)
+        push_pending_drop(mut drops, mc_hash("stick"), n_sticks + s_sticks)
+        if scaled.slots[VOL_RESIN] > 0u64 {
+            push_pending_drop(mut drops, mc_hash("resin_clump"), 2u32)
+        }
+        if scaled.slots[VOL_HEART] > 0u64 {
+            if silk_touch {
+                push_pending_drop(mut drops, mc_hash("creaking_heart"), 1u32)
+            } else {
+                push_pending_drop(mut drops, mc_hash("resin_clump"), 3u32)
+            }
+        }
+    }
+
+    let vol_logs: f32 = net_volume_logs_f32(vol)
+    let is_branch: bool = !is_whole_tree && vol_logs < 1.5f32
+    let has_leaves: bool = !leaves.is_empty()
+    let mass_y: f32 = if mass_w_sum > 0.0f64 { clamp_f32((mass_y_sum / mass_w_sum).to_f32(), 0.75f32, 32.0f32) } else { 2.0f32 }
+
+    if cfg.enable_falling_trees && store.falling.len() < MAX_ACTIVE_FALLING && !vis.is_empty() {
+        let fid: u64 = store.next_fall_id
+        store.next_fall_id += 1u64
+        // Spawn backing `dynamictrees:falling_tree` MarrowPlainEntity if registered.
+        if c.ent_falling_def == 0xFFFF_FFFFu32 {
+            c.ent_falling_def = marrow.Data.find_def_id(content.TBL_ENTITY.to_u8(), dt_hash("falling_tree")) ?? 0xFFFF_FFFEu32
+        }
+        let ebits: u64 = if c.ent_falling_def < 0xFFFF_FFFEu32 {
+            let eid: ai.EntityId = marrow.WorldWrite.spawn_entity(
+                c.ent_falling_def, dim,
+                marrow.Vec3d { x: cut.x.to_f64() + 0.5f64, y: cut.y.to_f64(), z: cut.z.to_f64() + 0.5f64 },
+                0.5f32, 1.0f32, 1.0f32,
+            )
+            eid.bits
+        } else {
+            0u64
+        }
+        let below_t: StateTag = wt_get_tag(mut c, dim, pos_step(cut, DIR_DOWN))
+        let grounded: bool = !state_tag_is_free(below_t)
+        // Play start creak/crack SFX from the server for all nearby players.
+        if !is_branch {
+            let snd: str = falling_start_sound_path(sp_idx, vol_logs)
+            let pitch: f32 = falling_sound_pitch(vol_logs, false)
+            marrow.WorldWrite.play_sound(dt_hash(snd), 0u64, dim, block_center(cut), 1.5f32, pitch, 0u16)
+        }
+        store.falling.push(FallingTreeServer {
+            id: fid,
+            entity_bits: ebits,
+            dim,
+            base: cut,
+            cur_y: cut.y.to_f64(),
+            vy: 0.0f64,
+            tool_dir,
+            species: sp_idx,
+            is_branch,
+            has_leaves,
+            vol_logs,
+            mass_y,
+            angle_deg: 0.0f32,
+            fall_speed: 0.0f32,
+            age: 0u32,
+            touched_tick: if grounded { 0i32 } else { -1i32 },
+            bounces: 0u8,
+            on_ground: grounded,
+            hit_water: false,
+            end_sound_played: false,
+            dropped: false,
+            max_dy: if max_dy < 1i32 { 1i32 } else { max_dy },
+            drops: move drops,
+            hit_entities: Vec.new<u64>(),
+        })
+        return FellResult { felled: true, cut_radius: cut_r, raw_voxels: raw_vox, spawned_id: fid, vis_blocks: move vis }
+    }
+
+    // Instant-drop path (when `enableFallingTrees == false` or pool is full).
+    let drop_p: marrow.Vec3d = block_center(cut)
+    let di: u64 = 0u64
+    while di < drops.len() {
+        drop_items_split(dim, drop_p, drops[di].item_hash, drops[di].count, 0u32)
+        di += 1u64
+    }
+    FellResult { felled: true, cut_radius: cut_r, raw_voxels: raw_vox, spawned_id: 0u64, vis_blocks: Vec.new<FallBlock>() }
+}
+
+/// Immediately removes a tree rooted at `(dim, root_pos)` with no drops (for `/dt killtree` and disease).
+pub fn kill_tree(mut c: StateCache, mut store: DtStore, dim: i32, root_pos: Pos3) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    let rt: StateTag = wt_get_tag(mut c, dim, root_pos)
+    if rt.kind != SK_ROOTY {
+        return false
+    }
+    let sp_idx: u8 = get_exact_species(mut c, store, dim, root_pos)
+    let to_pod: bool = sp_idx != IDX_NONE && (species_spec(sp_idx).features & GF_ROT_SOIL_PODZOL) != 0u32
+    let tp: Pos3 = pos_step(root_pos, DIR_UP)
+    let tt: StateTag = wt_get_tag(mut c, dim, tp)
+    if tt.kind == SK_BRANCH {
+        let fam: u8 = tt.idx
+        let visited: Set<Pos3> = Set.new<Pos3>()
+        let q: Vec<Pos3> = Vec.with_capacity<Pos3>(64u64)
+        let _ = visited.insert(tp)
+        q.push(tp)
+        let head: u64 = 0u64
+        while head < q.len() && q.len() < MAX_NET_NODES {
+            let bp: Pos3 = q[head]
+            head += 1u64
+            let bt: StateTag = wt_get_tag(mut c, dim, bp)
+            if bt.kind == SK_BRANCH && bt.val > 8u8 {
+                sync_trunk_shells(mut c, dim, bp, 1u8)
+            }
+            let d: u8 = 0u8
+            while d < 6u8 {
+                let np: Pos3 = pos_step(bp, d)
+                if !visited.contains(np) {
+                    let nt: StateTag = wt_get_tag(mut c, dim, np)
+                    if (nt.kind == SK_BRANCH && nt.idx == fam) || (nt.kind == SK_LEAVES && leaves_spec(nt.idx).family == fam) || nt.kind == SK_APPLE || nt.kind == SK_COCOA {
+                        let _ = visited.insert(np)
+                        q.push(np)
+                    }
+                }
+                d += 1u8
+            }
+            wt_set_id(mut c, dim, bp, 0u32)
+        }
+        clear_surface_roots(mut c, dim, tp, fam)
+    }
+    decay_rooty_soil(mut c, mut store, dim, root_pos, to_pod)
+    true
+}
+
+/// Strips a branch (or reveals a hidden `pale_oak_creaking_heart_branch`) with an axe.
+pub fn strip_branch(
+    mut c: StateCache,
+    cfg: DtConfig,
+    dim: i32,
+    pos_in: Pos3,
+) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    if cfg.min_radius_for_strip <= 0i32 {
+        return false
+    }
+    let t0: StateTag = wt_get_tag(mut c, dim, pos_in)
+    let p: Pos3 = if t0.kind == SK_TRUNK_SHELL { shell_core_pos(pos_in, t0) } else { pos_in }
+    let t: StateTag = if t0.kind == SK_TRUNK_SHELL { wt_get_tag(mut c, dim, p) } else { t0 }
+    if t.kind != SK_BRANCH {
+        return false
+    }
+    if t.aux == 3u8 && (t.flags & 2u8) != 0u8 {
+        // Reveal hidden creaking heart!
+        let nf: u8 = t.flags & (0xFFu8 ^ 2u8)
+        let _ = set_branch_at(mut c, cfg, dim, p, t.idx, 3u8, t.val, nf, true, false)
+        marrow.WorldWrite.play_sound(mc_hash("item.axe.strip"), 0u64, dim, block_center(p), 1.0f32, 1.0f32, 0u16)
+        return true
+    }
+    if t.aux != 0u8 || t.val.to_i32() < cfg.min_radius_for_strip {
+        return false
+    }
+    let new_r: u8 = if cfg.enable_strip_radius_reduction && t.val > 1u8 { t.val - 1u8 } else { t.val }
+    let _ = set_branch_at(mut c, cfg, dim, p, t.idx, 1u8, new_r, 0u8, true, true)
+    marrow.WorldWrite.play_sound(mc_hash("item.axe.strip"), 0u64, dim, block_center(p), 1.0f32, 1.0f32, 0u16)
+    true
+}
+
+/// Applies a `DendroPotion` substance (`1=Depletion, 2=Mega, 3=Burgeoning`) to a tree at `(dim, p)`.
+pub fn apply_dendro_potion(
+    mut c: StateCache,
+    mut store: DtStore,
+    dim: i32,
+    p: Pos3,
+    potion_idx: u8,
+) -> bool needs { marrow.WorldRead, marrow.WorldWrite, marrow.Data } {
+    let .Some((root_pos, _)) = find_root_node(mut c, dim, p) else {
+        return false
+    }
+    let rt: StateTag = wt_get_tag(mut c, dim, root_pos)
+    if rt.kind != SK_ROOTY {
+        return false
+    }
+    let cp: marrow.Vec3d = block_center(pos_step(root_pos, DIR_UP))
+    let dv: marrow.Vec3d = marrow.Vec3d { x: 0.4f64, y: 0.6f64, z: 0.4f64 }
+    if potion_idx == POTION_DEPLETION {
+        if rt.val == 0u8 {
+            return false
+        }
+        let ok: bool = set_soil_fertility(mut c, dim, root_pos, 0u8)
+        if ok {
+            let _: bool = marrow.WorldWrite.spawn_particle(dim, mc_hash("angry_villager"), cp, dv, 0.05f32, 8u32, 0u64, 0u32)
+        }
+        return ok
+    }
+    if potion_idx == POTION_MEGA {
+        let sp_idx: u8 = get_exact_species(mut c, store, dim, root_pos)
+        if sp_idx == IDX_NONE { return false }
+        let mega: u8 = species_spec(sp_idx).mega_species
+        if mega == IDX_NONE { return false }
+        let ok: bool = place_rooty_soil(mut c, mut store, dim, root_pos, mega, rt.val, rt.aux)
+        if ok {
+            let _: bool = marrow.WorldWrite.spawn_particle(dim, mc_hash("happy_villager"), cp, dv, 0.1f32, 12u32, 0u64, 0u32)
+        }
+        return ok
+    }
+    if potion_idx == POTION_BURGEONING {
+        let rk: PosKey = pos_key(dim, root_pos.x, root_pos.y, root_pos.z)
+        let i: u64 = 0u64
+        while i < store.effectors.len() {
+            if store.effectors[i].root == rk {
+                return false
+            }
+            i += 1u64
+        }
+        if store.effectors.len() >= MAX_ACTIVE_EFFECTORS {
+            return false
+        }
+        let _ = set_soil_fertility(mut c, dim, root_pos, MAX_FERTILITY)
+        if c.ent_effector_def == 0xFFFF_FFFFu32 {
+            c.ent_effector_def = marrow.Data.find_def_id(content.TBL_ENTITY.to_u8(), dt_hash("lingering_effector")) ?? 0xFFFF_FFFEu32
+        }
+        let eb: u64 = if c.ent_effector_def < 0xFFFF_FFFEu32 {
+            marrow.WorldWrite.spawn_entity(c.ent_effector_def, dim, block_center(root_pos), 0.5f32, 1.0f32, 1.0f32).bits
+        } else {
+            0u64
+        }
+        store.effectors.push(LingeringEffector { root: rk, entity_bits: eb, ticks: 0u32, pulses_done: 0u32, max_pulses: 64u32 })
+        let _: bool = marrow.WorldWrite.spawn_particle(dim, mc_hash("happy_villager"), cp, dv, 0.1f32, 12u32, 0u64, 0u32)
+        return true
+    }
+    false
+}
+
+/// Applies bone meal to a sapling, `rooty_*`, branch, `trunk_shell`, `apple`, or `cocoa`.
+pub fn apply_bonemeal_at(
+    mut c: StateCache,
+    mut store: DtStore,
+    cfg: DtConfig,
+    dim: i32,
+    p: Pos3,
+    mut rng: Rng,
+) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    let t: StateTag = wt_get_tag(mut c, dim, p)
+    if t.kind == SK_SAPLING {
+        let sp: u8 = sapling_species(t.idx)
+        return transition_sapling_to_tree(mut c, mut store, cfg, dim, p, sp, mut rng)
+    }
+    if t.kind == SK_APPLE {
+        if !cfg.can_bone_meal_fruit || t.val >= 3u8 { return false }
+        return wt_set_name(mut c, dim, p, "dynamictrees:apple[age=${t.val + 1u8}]")
+    }
+    if t.kind == SK_COCOA {
+        if !cfg.can_bone_meal_pods || t.val >= 2u8 { return false }
+        return wt_set_name(mut c, dim, p, "dynamictrees:cocoa[age=${t.val + 1u8},facing=${dir_name(t.aux)},radius_offset=${t.mask}]")
+    }
+    if t.kind == SK_ROOTY && t.idx == SOIL_IDX_NETHERRACK {
+        // Spread adjacent nylium onto rooty_netherrack.
+        let d: u8 = 2u8
+        while d < 6u8 {
+            let nt: StateTag = wt_get_tag(mut c, dim, pos_step(p, d))
+            if nt.kind == SK_VANILLA_SOIL && (nt.idx == SOIL_IDX_CRIMSON_NYLIUM || nt.idx == SOIL_IDX_WARPED_NYLIUM) {
+                return wt_set_name(mut c, dim, p, format_rooty_state(nt.idx, t.val, (t.flags & 2u8) != 0u8, 0u8, false))
+            }
+            d += 1u8
+        }
+    }
+    if t.kind == SK_ROOTY || t.kind == SK_BRANCH || t.kind == SK_TRUNK_SHELL {
+        let .Some((rp, _)) = find_root_node(mut c, dim, p) else { return false }
+        let rt: StateTag = wt_get_tag(mut c, dim, rp)
+        if rt.kind != SK_ROOTY { return false }
+        let nf: u8 = if rt.val + 2u8 > MAX_FERTILITY { MAX_FERTILITY } else { rt.val + 2u8 }
+        let _ = set_soil_fertility(mut c, dim, rp, nf)
+        let pulses: i32 = clamp_i32(cfg.bone_meal_growth_pulses, 1i32, 512i32)
+        let i: i32 = 0i32
+        while i < pulses {
+            let _ = grow_pulse(mut c, mut store, cfg, dim, rp, false, mut rng)
+            i += 1i32
+        }
+        return true
+    }
+    false
+}

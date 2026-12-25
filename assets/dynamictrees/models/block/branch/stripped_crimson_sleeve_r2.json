@@ -1,0 +1,6 @@
+{
+  "parent": "dynamictrees:block/branch/tpl_sleeve_r2",
+  "textures": {
+    "bark": "minecraft:block/stripped_crimson_stem"
+  }
+}

@@ -1,0 +1,417 @@
+namespace dynamictrees
+
+// Complete upstream `DTConfigs` (server + common, 48 options) with exact defaults,
+// strict range clamping, and `.bcfg` persistence via `marrow.Save`.
+
+/// `swampOaksInWater` mode: generate on shallow water with roots.
+pub const SWAMP_ROOTED: u8 = 0u8
+/// `swampOaksInWater` mode: generate sunk one block below water.
+pub const SWAMP_SUNK: u8 = 1u8
+/// `swampOaksInWater` mode: do not generate on water.
+pub const SWAMP_DISABLED: u8 = 2u8
+
+/// `axeDamageMode`: standard 1 durability per cut.
+pub const AXE_DMG_VANILLA: u8 = 0u8
+/// `axeDamageMode`: scale damage by cut branch radius.
+pub const AXE_DMG_THICKNESS: u8 = 1u8
+/// `axeDamageMode`: scale damage by felled tree log volume.
+pub const AXE_DMG_VOLUME: u8 = 2u8
+
+/// Validated Dynamic Trees configuration matching upstream `DTConfigs.java`.
+pub struct DtConfig {
+    // Seeds (9)
+    /// Multiplier for seed drop rate from leaves (`0.0..=64.0`, default `1.0`).
+    pub leaves_seed_drop_rate: f64
+    /// Minimum seasonal leaf seed drop factor (`0.0..=1.0`, default `0.15`).
+    pub min_seasonal_leaves_seed_drop_rate: f64
+    /// Voluntary seed drop rate from branches (`0.0..=1.0`, default `0.01`).
+    pub voluntary_seed_drop_rate: f64
+    /// Minimum seasonal voluntary seed drop factor (`0.0..=1.0`, default `0.0`).
+    pub min_seasonal_voluntary_seed_drop_rate: f64
+    /// Voluntary auto-plant probability in ideal biomes (`0.0..=1.0`, default `1/6`).
+    pub seed_plant_rate: f64
+    /// Ticks before a dropped seed tries to plant itself or despawn (`0..=6000`, default `1200`).
+    pub seed_time_to_live: i32
+    /// Restrict voluntary seed planting to forest-like biomes (default `false`).
+    pub seed_only_forest: bool
+    /// Minimum forestness for non-forest biomes (`0.0..=1.0`, default `0.0`).
+    pub seed_min_forestness: f64
+    /// Whether biome climate affects fruit and pod production (default `true`).
+    pub climate_affects_fruits_and_pods: bool
+
+    // Trees (12)
+    /// Growth rate multiplier (`0.0..=16.0`, default `0.5`).
+    pub tree_growth_multiplier: f64
+    /// Harvested wood volume multiplier (`0.0..=128.0`, default `1.0`).
+    pub tree_harvest_multiplier: f64
+    /// Maximum calculated branch hardness (`1.0..=200.0`, default `20.0`).
+    pub max_tree_hardness: f64
+    /// Branch hardness multiplier (`1/128..=32.0`, default `1.0`).
+    pub tree_hardness_multiplier: f64
+    /// Drop sticks for fractional log volume (default `true`).
+    pub drop_sticks: bool
+    /// Biome suitability scaling (`0.0..=1.0`, default `0.5`).
+    pub scale_biome_growth_rate: f64
+    /// Chance of a tree on depleted soil dying (`0.0..=1.0`, default `0.0`).
+    pub disease_chance: f64
+    /// Maximum branch radius allowed to rot (`0..=24`, default `7`).
+    pub max_branch_rot_radius: i32
+    /// Rooty soil hardness multiplier (`0.0..=128.0`, default `40.0`).
+    pub rooty_block_hardness_multiplier: f64
+    /// Swamp oak water generation mode (`SWAMP_*`, default `SWAMP_ROOTED`).
+    pub swamp_oaks_in_water: u8
+    /// Growth pulses sent per bone meal use (`1..=512`, default `1`).
+    pub bone_meal_growth_pulses: i32
+    /// Camouflage creaking heart branches until stripped (default `true`).
+    pub hide_creaking_heart: bool
+
+    // Interaction (15)
+    /// Make all dynamic leaves passable (default `false`; requires `GAP-RFTB-01`).
+    pub is_leaves_passable: bool
+    /// Use full-cube vanilla leaf collision (default `false`).
+    pub vanilla_leaves_collision: bool
+    /// Allow players to climb thin branches (default `true`; requires `GAP-DT-04`).
+    pub enable_branch_climbing: bool
+    /// Crush leaves to reduce fall damage (default `true`; requires `GAP-DT-05`).
+    pub enable_canopy_crash: bool
+    /// Axe durability damage mode (`AXE_DMG_*`, default `AXE_DMG_THICKNESS`).
+    pub axe_damage_mode: u8
+    /// Animate felled trees falling over (default `true`).
+    pub enable_falling_trees: bool
+    /// Damage living entities hit by falling trees (default `true`).
+    pub enable_falling_tree_damage: bool
+    /// Falling-tree damage multiplier (`0.0..=100.0`, default `1.0`).
+    pub falling_tree_damage_multiplier: f64
+    /// Allow Dirt Bucket right-click to place dirt (default `true`).
+    pub dirt_bucket_places_dirt: bool
+    /// Drop wood when trees are broken without an entity (default `false`).
+    pub sloppy_break_drops: bool
+    /// Minimum branch radius for axe stripping (`0..=24`, `0` disables, default `6`).
+    pub min_radius_for_strip: i32
+    /// Reduce branch radius by 1 when stripped (default `true`).
+    pub enable_strip_radius_reduction: bool
+    /// Allow bone meal on growing fruit (default `false`).
+    pub can_bone_meal_fruit: bool
+    /// Allow bone meal on growing pods (default `true`).
+    pub can_bone_meal_pods: bool
+    /// Drop seed when breaking a dynamic sapling (default `true`).
+    pub dynamic_sapling_drops: bool
+
+    // World & Debug (5)
+    /// Generate podzol under mega spruce trees (default `true`).
+    pub generate_podzol: bool
+    /// Enable Dynamic Trees world generation (default `true`).
+    pub world_gen: bool
+    /// Comma-separated blacklisted dimension IDs (default `""`).
+    pub dimensions_blacklist: str
+    /// Sample noise biome during worldgen (default `true`).
+    pub sample_noise_biome: bool
+    /// Debug mode: mark Poisson disc spawns (default `false`).
+    pub debug: bool
+
+    // Common: Vanilla, Misc, Integration (12)
+    /// Replace placed vanilla saplings with dynamic saplings (default `false`).
+    pub replace_vanilla_saplings: bool
+    /// Replace nylium-sprouted fungi with dynamic saplings (default `true`).
+    pub replace_nylium_fungi: bool
+    /// Cancel vanilla village trees (default `true`; requires `GAP-DT-01`).
+    pub cancel_vanilla_village_trees: bool
+    /// Max leaf blocks flinging particles on falling-tree crash (`0..=4096`, default `400`).
+    pub max_falling_tree_leaves_particles: i32
+    /// Enable dirt-bucket sapling/seed conversion recipes (default `true`).
+    pub generate_dirt_bucket_recipes: bool
+    /// Enable 4-seed mega seed crafting recipe (default `true`).
+    pub generate_mega_seed_recipe: bool
+    /// Base potion ID for Biochar brewing (default `"minecraft:thick"`).
+    pub biochar_brewing_base: str
+    /// Preferred season mod ID (`"*"` any, `"!"` none).
+    pub preferred_season_mod: str
+    /// Enable seasonal seed drop factor (default `true`).
+    pub enable_seasonal_seed_drop: bool
+    /// Enable seasonal growth factor (default `true`).
+    pub enable_seasonal_growth: bool
+    /// Enable seasonal fruit production factor (default `true`).
+    pub enable_seasonal_fruit_production: bool
+    /// Wet season offset relative to summer (`0.0..=4.0`, default `2.5`).
+    pub wet_season_offset: f64
+}
+
+/// Returns the default `DtConfig` matching upstream `DTConfigs.java`.
+pub fn dt_config_default() -> DtConfig {
+    DtConfig {
+        leaves_seed_drop_rate: 1.0f64
+        min_seasonal_leaves_seed_drop_rate: 0.15f64
+        voluntary_seed_drop_rate: 0.01f64
+        min_seasonal_voluntary_seed_drop_rate: 0.0f64
+        seed_plant_rate: 1.0f64 / 6.0f64
+        seed_time_to_live: 1200i32
+        seed_only_forest: false
+        seed_min_forestness: 0.0f64
+        climate_affects_fruits_and_pods: true
+
+        tree_growth_multiplier: 0.5f64
+        tree_harvest_multiplier: 1.0f64
+        max_tree_hardness: 20.0f64
+        tree_hardness_multiplier: 1.0f64
+        drop_sticks: true
+        scale_biome_growth_rate: 0.5f64
+        disease_chance: 0.0f64
+        max_branch_rot_radius: 7i32
+        rooty_block_hardness_multiplier: 40.0f64
+        swamp_oaks_in_water: SWAMP_ROOTED
+        bone_meal_growth_pulses: 1i32
+        hide_creaking_heart: true
+
+        is_leaves_passable: false
+        vanilla_leaves_collision: false
+        enable_branch_climbing: true
+        enable_canopy_crash: true
+        axe_damage_mode: AXE_DMG_THICKNESS
+        enable_falling_trees: true
+        enable_falling_tree_damage: true
+        falling_tree_damage_multiplier: 1.0f64
+        dirt_bucket_places_dirt: true
+        sloppy_break_drops: false
+        min_radius_for_strip: 6i32
+        enable_strip_radius_reduction: true
+        can_bone_meal_fruit: false
+        can_bone_meal_pods: true
+        dynamic_sapling_drops: true
+
+        generate_podzol: true
+        world_gen: true
+        dimensions_blacklist: "".clone()
+        sample_noise_biome: true
+        debug: false
+
+        replace_vanilla_saplings: false
+        replace_nylium_fungi: true
+        cancel_vanilla_village_trees: true
+        max_falling_tree_leaves_particles: 400i32
+        generate_dirt_bucket_recipes: true
+        generate_mega_seed_recipe: true
+        biochar_brewing_base: "minecraft:thick".clone()
+        preferred_season_mod: "*".clone()
+        enable_seasonal_seed_drop: true
+        enable_seasonal_growth: true
+        enable_seasonal_fruit_production: true
+        wet_season_offset: 2.5f64
+    }
+}
+
+/// Clamps every numeric and enum field of `c` into its valid upstream range.
+pub fn dt_config_clamp(mut c: DtConfig) {
+    c.leaves_seed_drop_rate = clamp_f64(c.leaves_seed_drop_rate, 0.0f64, 64.0f64)
+    c.min_seasonal_leaves_seed_drop_rate = clamp_f64(c.min_seasonal_leaves_seed_drop_rate, 0.0f64, 1.0f64)
+    c.voluntary_seed_drop_rate = clamp_f64(c.voluntary_seed_drop_rate, 0.0f64, 1.0f64)
+    c.min_seasonal_voluntary_seed_drop_rate = clamp_f64(c.min_seasonal_voluntary_seed_drop_rate, 0.0f64, 1.0f64)
+    c.seed_plant_rate = clamp_f64(c.seed_plant_rate, 0.0f64, 1.0f64)
+    c.seed_time_to_live = clamp_i32(c.seed_time_to_live, 0i32, 6000i32)
+    c.seed_min_forestness = clamp_f64(c.seed_min_forestness, 0.0f64, 1.0f64)
+    c.tree_growth_multiplier = clamp_f64(c.tree_growth_multiplier, 0.0f64, 16.0f64)
+    c.tree_harvest_multiplier = clamp_f64(c.tree_harvest_multiplier, 0.0f64, 128.0f64)
+    c.max_tree_hardness = clamp_f64(c.max_tree_hardness, 1.0f64, 200.0f64)
+    c.tree_hardness_multiplier = clamp_f64(c.tree_hardness_multiplier, 1.0f64 / 128.0f64, 32.0f64)
+    c.scale_biome_growth_rate = clamp_f64(c.scale_biome_growth_rate, 0.0f64, 1.0f64)
+    c.disease_chance = clamp_f64(c.disease_chance, 0.0f64, 1.0f64)
+    c.max_branch_rot_radius = clamp_i32(c.max_branch_rot_radius, 0i32, 24i32)
+    c.rooty_block_hardness_multiplier = clamp_f64(c.rooty_block_hardness_multiplier, 0.0f64, 128.0f64)
+    if c.swamp_oaks_in_water > SWAMP_DISABLED { c.swamp_oaks_in_water = SWAMP_ROOTED }
+    c.bone_meal_growth_pulses = clamp_i32(c.bone_meal_growth_pulses, 1i32, 512i32)
+    if c.axe_damage_mode > AXE_DMG_VOLUME { c.axe_damage_mode = AXE_DMG_THICKNESS }
+    c.falling_tree_damage_multiplier = clamp_f64(c.falling_tree_damage_multiplier, 0.0f64, 100.0f64)
+    c.min_radius_for_strip = clamp_i32(c.min_radius_for_strip, 0i32, 24i32)
+    c.max_falling_tree_leaves_particles = clamp_i32(c.max_falling_tree_leaves_particles, 0i32, 4096i32)
+    c.wet_season_offset = clamp_f64(c.wet_season_offset, 0.0f64, 4.0f64)
+}
+
+/// Returns `true` if dimension ID `dim` (`0` overworld, `-1` nether, `1` end) is blacklisted.
+pub fn dt_config_dim_blacklisted(c: DtConfig, dim: i32) -> bool {
+    if c.dimensions_blacklist.is_empty() {
+        return false
+    }
+    let name: str = if dim == 0i32 {
+        "minecraft:overworld"
+    } else if dim == -1i32 {
+        "minecraft:the_nether"
+    } else if dim == 1i32 {
+        "minecraft:the_end"
+    } else {
+        ""
+    }
+    if name.is_empty() {
+        return false
+    }
+    c.dimensions_blacklist.contains(name)
+}
+
+priv fn cfg_bool(key: str, def: bool) -> bool needs { marrow.Save } {
+    let fb: str = if def { "true" } else { "false" }
+    let raw: str = marrow.Save.cfg_get(key, fb)
+    let t: str = raw.trim()
+    if t == "true" || t == "1" { true } else if t == "false" || t == "0" { false } else { def }
+}
+
+priv fn cfg_i32(key: str, def: i32) -> i32 needs { marrow.Save } {
+    let raw: str = marrow.Save.cfg_get(key, "${def}")
+    let v: i64 = std.num.parse_i64(raw.trim()) ?? def.to_i64()
+    if v < -2_000_000_000i64 { -2_000_000_000i32 } else if v > 2_000_000_000i64 { 2_000_000_000i32 } else { v.to_i32() }
+}
+
+priv fn cfg_f64(key: str, def: f64) -> f64 needs { marrow.Save } {
+    let raw: str = marrow.Save.cfg_get(key, "${def}")
+    let v: f64 = std.num.parse_f64(raw.trim()) ?? def
+    if std.f64.is_finite(v) { v } else { def }
+}
+
+priv fn cfg_set_bool(key: str, v: bool) needs { marrow.Save } {
+    marrow.Save.cfg_set(key, if v { "true" } else { "false" })
+}
+
+/// Loads and validates `DtConfig` from `marrow.Save`.
+pub fn load_dt_config() -> DtConfig needs { marrow.Save } {
+    let c: DtConfig = dt_config_default()
+    c.leaves_seed_drop_rate = cfg_f64("dynamictrees.leavesSeedDropRate", c.leaves_seed_drop_rate)
+    c.min_seasonal_leaves_seed_drop_rate = cfg_f64("dynamictrees.minSeasonalLeavesSeedDropRate", c.min_seasonal_leaves_seed_drop_rate)
+    c.voluntary_seed_drop_rate = cfg_f64("dynamictrees.voluntarySeedDropRate", c.voluntary_seed_drop_rate)
+    c.min_seasonal_voluntary_seed_drop_rate = cfg_f64("dynamictrees.minSeasonalVoluntarySeedDropRate", c.min_seasonal_voluntary_seed_drop_rate)
+    c.seed_plant_rate = cfg_f64("dynamictrees.seedPlantRate", c.seed_plant_rate)
+    c.seed_time_to_live = cfg_i32("dynamictrees.seedTimeToLive", c.seed_time_to_live)
+    c.seed_only_forest = cfg_bool("dynamictrees.seedOnlyForest", c.seed_only_forest)
+    c.seed_min_forestness = cfg_f64("dynamictrees.seedMinForestness", c.seed_min_forestness)
+    c.climate_affects_fruits_and_pods = cfg_bool("dynamictrees.climateAffectsFruitsAndPods", c.climate_affects_fruits_and_pods)
+
+    c.tree_growth_multiplier = cfg_f64("dynamictrees.treeGrowthMultiplier", c.tree_growth_multiplier)
+    c.tree_harvest_multiplier = cfg_f64("dynamictrees.treeHarvestMultiplier", c.tree_harvest_multiplier)
+    c.max_tree_hardness = cfg_f64("dynamictrees.maxTreeHardness", c.max_tree_hardness)
+    c.tree_hardness_multiplier = cfg_f64("dynamictrees.treeHardnessMultiplier", c.tree_hardness_multiplier)
+    c.drop_sticks = cfg_bool("dynamictrees.dropSticks", c.drop_sticks)
+    c.scale_biome_growth_rate = cfg_f64("dynamictrees.scaleBiomeGrowthRate", c.scale_biome_growth_rate)
+    c.disease_chance = cfg_f64("dynamictrees.diseaseChance", c.disease_chance)
+    c.max_branch_rot_radius = cfg_i32("dynamictrees.maxBranchRotRadius", c.max_branch_rot_radius)
+    c.rooty_block_hardness_multiplier = cfg_f64("dynamictrees.rootyBlockHardnessMultiplier", c.rooty_block_hardness_multiplier)
+    let sw: str = marrow.Save.cfg_get("dynamictrees.swampOaksInWater", "ROOTED")
+    c.swamp_oaks_in_water = if sw == "SUNK" { SWAMP_SUNK } else if sw == "DISABLED" { SWAMP_DISABLED } else { SWAMP_ROOTED }
+    c.bone_meal_growth_pulses = cfg_i32("dynamictrees.boneMealGrowthPulses", c.bone_meal_growth_pulses)
+    c.hide_creaking_heart = cfg_bool("dynamictrees.hideCreakingHeart", c.hide_creaking_heart)
+
+    c.is_leaves_passable = cfg_bool("dynamictrees.isLeavesPassable", c.is_leaves_passable)
+    c.vanilla_leaves_collision = cfg_bool("dynamictrees.vanillaLeavesCollision", c.vanilla_leaves_collision)
+    c.enable_branch_climbing = cfg_bool("dynamictrees.enableBranchClimbing", c.enable_branch_climbing)
+    c.enable_canopy_crash = cfg_bool("dynamictrees.enableCanopyCrash", c.enable_canopy_crash)
+    let am: str = marrow.Save.cfg_get("dynamictrees.axeDamageMode", "THICKNESS")
+    c.axe_damage_mode = if am == "VANILLA" { AXE_DMG_VANILLA } else if am == "VOLUME" { AXE_DMG_VOLUME } else { AXE_DMG_THICKNESS }
+    c.enable_falling_trees = cfg_bool("dynamictrees.enableFallingTrees", c.enable_falling_trees)
+    c.enable_falling_tree_damage = cfg_bool("dynamictrees.enableFallingTreeDamage", c.enable_falling_tree_damage)
+    c.falling_tree_damage_multiplier = cfg_f64("dynamictrees.fallingTreeDamageMultiplier", c.falling_tree_damage_multiplier)
+    c.dirt_bucket_places_dirt = cfg_bool("dynamictrees.dirtBucketPlacesDirt", c.dirt_bucket_places_dirt)
+    c.sloppy_break_drops = cfg_bool("dynamictrees.sloppyBreakDrops", c.sloppy_break_drops)
+    c.min_radius_for_strip = cfg_i32("dynamictrees.minRadiusForStrip", c.min_radius_for_strip)
+    c.enable_strip_radius_reduction = cfg_bool("dynamictrees.enableStripRadiusReduction", c.enable_strip_radius_reduction)
+    c.can_bone_meal_fruit = cfg_bool("dynamictrees.canBoneMealFruit", c.can_bone_meal_fruit)
+    c.can_bone_meal_pods = cfg_bool("dynamictrees.canBoneMealPods", c.can_bone_meal_pods)
+    c.dynamic_sapling_drops = cfg_bool("dynamictrees.dynamicSaplingDrops", c.dynamic_sapling_drops)
+
+    c.generate_podzol = cfg_bool("dynamictrees.generatePodzol", c.generate_podzol)
+    c.world_gen = cfg_bool("dynamictrees.worldGen", c.world_gen)
+    c.dimensions_blacklist = marrow.Save.cfg_get("dynamictrees.dimensionsBlacklist", "")
+    c.sample_noise_biome = cfg_bool("dynamictrees.sampleNoiseBiome", c.sample_noise_biome)
+    c.debug = cfg_bool("dynamictrees.debug", c.debug)
+
+    c.replace_vanilla_saplings = cfg_bool("dynamictrees.replaceVanillaSaplings", c.replace_vanilla_saplings)
+    c.replace_nylium_fungi = cfg_bool("dynamictrees.replaceNyliumFungi", c.replace_nylium_fungi)
+    c.cancel_vanilla_village_trees = cfg_bool("dynamictrees.cancelVanillaVillageTrees", c.cancel_vanilla_village_trees)
+    c.max_falling_tree_leaves_particles = cfg_i32("dynamictrees.maxFallingTreeLeavesParticles", c.max_falling_tree_leaves_particles)
+    c.generate_dirt_bucket_recipes = cfg_bool("dynamictrees.generateDirtBucketRecipes", c.generate_dirt_bucket_recipes)
+    c.generate_mega_seed_recipe = cfg_bool("dynamictrees.generateMegaSeedRecipe", c.generate_mega_seed_recipe)
+    c.biochar_brewing_base = marrow.Save.cfg_get("dynamictrees.biocharBrewingBase", "minecraft:thick")
+    c.preferred_season_mod = marrow.Save.cfg_get("dynamictrees.preferredSeasonMod", "*")
+    c.enable_seasonal_seed_drop = cfg_bool("dynamictrees.enableSeasonalSeedDropFactor", c.enable_seasonal_seed_drop)
+    c.enable_seasonal_growth = cfg_bool("dynamictrees.enableSeasonalGrowthFactor", c.enable_seasonal_growth)
+    c.enable_seasonal_fruit_production = cfg_bool("dynamictrees.enableSeasonalFruitProductionFactor", c.enable_seasonal_fruit_production)
+    c.wet_season_offset = cfg_f64("dynamictrees.wetSeasonOffset", c.wet_season_offset)
+
+    dt_config_clamp(mut c)
+    move c
+}
+
+/// Saves `DtConfig` into `marrow.Save` (never writes transient UI state).
+pub fn save_dt_config(c: DtConfig) needs { marrow.Save } {
+    marrow.Save.cfg_set("dynamictrees.leavesSeedDropRate", "${c.leaves_seed_drop_rate}")
+    marrow.Save.cfg_set("dynamictrees.voluntarySeedDropRate", "${c.voluntary_seed_drop_rate}")
+    marrow.Save.cfg_set("dynamictrees.seedPlantRate", "${c.seed_plant_rate}")
+    marrow.Save.cfg_set("dynamictrees.seedTimeToLive", "${c.seed_time_to_live}")
+    cfg_set_bool("dynamictrees.seedOnlyForest", c.seed_only_forest)
+    cfg_set_bool("dynamictrees.climateAffectsFruitsAndPods", c.climate_affects_fruits_and_pods)
+    marrow.Save.cfg_set("dynamictrees.treeGrowthMultiplier", "${c.tree_growth_multiplier}")
+    marrow.Save.cfg_set("dynamictrees.treeHarvestMultiplier", "${c.tree_harvest_multiplier}")
+    marrow.Save.cfg_set("dynamictrees.maxTreeHardness", "${c.max_tree_hardness}")
+    marrow.Save.cfg_set("dynamictrees.treeHardnessMultiplier", "${c.tree_hardness_multiplier}")
+    cfg_set_bool("dynamictrees.dropSticks", c.drop_sticks)
+    marrow.Save.cfg_set("dynamictrees.scaleBiomeGrowthRate", "${c.scale_biome_growth_rate}")
+    marrow.Save.cfg_set("dynamictrees.diseaseChance", "${c.disease_chance}")
+    marrow.Save.cfg_set("dynamictrees.maxBranchRotRadius", "${c.max_branch_rot_radius}")
+    marrow.Save.cfg_set("dynamictrees.boneMealGrowthPulses", "${c.bone_meal_growth_pulses}")
+    cfg_set_bool("dynamictrees.hideCreakingHeart", c.hide_creaking_heart)
+    let sw: str = if c.swamp_oaks_in_water == SWAMP_SUNK { "SUNK" } else if c.swamp_oaks_in_water == SWAMP_DISABLED { "DISABLED" } else { "ROOTED" }
+    marrow.Save.cfg_set("dynamictrees.swampOaksInWater", sw)
+    let am: str = if c.axe_damage_mode == AXE_DMG_VANILLA { "VANILLA" } else if c.axe_damage_mode == AXE_DMG_VOLUME { "VOLUME" } else { "THICKNESS" }
+    marrow.Save.cfg_set("dynamictrees.axeDamageMode", am)
+    cfg_set_bool("dynamictrees.enableFallingTrees", c.enable_falling_trees)
+    cfg_set_bool("dynamictrees.enableFallingTreeDamage", c.enable_falling_tree_damage)
+    marrow.Save.cfg_set("dynamictrees.fallingTreeDamageMultiplier", "${c.falling_tree_damage_multiplier}")
+    cfg_set_bool("dynamictrees.dirtBucketPlacesDirt", c.dirt_bucket_places_dirt)
+    cfg_set_bool("dynamictrees.sloppyBreakDrops", c.sloppy_break_drops)
+    marrow.Save.cfg_set("dynamictrees.minRadiusForStrip", "${c.min_radius_for_strip}")
+    cfg_set_bool("dynamictrees.enableStripRadiusReduction", c.enable_strip_radius_reduction)
+    cfg_set_bool("dynamictrees.canBoneMealFruit", c.can_bone_meal_fruit)
+    cfg_set_bool("dynamictrees.canBoneMealPods", c.can_bone_meal_pods)
+    cfg_set_bool("dynamictrees.dynamicSaplingDrops", c.dynamic_sapling_drops)
+    cfg_set_bool("dynamictrees.generatePodzol", c.generate_podzol)
+    cfg_set_bool("dynamictrees.worldGen", c.world_gen)
+    cfg_set_bool("dynamictrees.replaceVanillaSaplings", c.replace_vanilla_saplings)
+    cfg_set_bool("dynamictrees.generateDirtBucketRecipes", c.generate_dirt_bucket_recipes)
+    cfg_set_bool("dynamictrees.generateMegaSeedRecipe", c.generate_mega_seed_recipe)
+    marrow.Save.cfg_set("dynamictrees.maxFallingTreeLeavesParticles", "${c.max_falling_tree_leaves_particles}")
+    cfg_set_bool("dynamictrees.debug", c.debug)
+}
+
+/// Applies a validated integer-encoded config field mutation (shared by `ConfigScreen` and `NetC2s`).
+/// Returns `true` if `field_id` is recognized and applied.
+pub fn dt_config_apply_field(mut c: DtConfig, field_id: u8, val_i32: i32) -> bool {
+    let b: bool = val_i32 != 0i32
+    let f_hundredths: f64 = val_i32.to_f64() / 100.0f64
+    match field_id {
+        0u8 => { c.enable_falling_trees = b },
+        1u8 => { c.enable_falling_tree_damage = b },
+        2u8 => { c.drop_sticks = b },
+        3u8 => { c.tree_growth_multiplier = f_hundredths },
+        4u8 => { c.tree_harvest_multiplier = f_hundredths },
+        5u8 => { c.bone_meal_growth_pulses = val_i32 },
+        6u8 => { c.max_branch_rot_radius = val_i32 },
+        7u8 => { c.hide_creaking_heart = b },
+        8u8 => { c.leaves_seed_drop_rate = f_hundredths },
+        9u8 => { c.seed_plant_rate = f_hundredths },
+        10u8 => { c.seed_time_to_live = val_i32 },
+        11u8 => { c.seed_only_forest = b },
+        12u8 => { c.dynamic_sapling_drops = b },
+        13u8 => { c.climate_affects_fruits_and_pods = b },
+        14u8 => { c.axe_damage_mode = clamp_i32(val_i32, 0i32, 2i32).to_u8() },
+        15u8 => { c.dirt_bucket_places_dirt = b },
+        16u8 => { c.sloppy_break_drops = b },
+        17u8 => { c.min_radius_for_strip = val_i32 },
+        18u8 => { c.enable_strip_radius_reduction = b },
+        19u8 => { c.can_bone_meal_fruit = b },
+        20u8 => { c.can_bone_meal_pods = b },
+        21u8 => { c.world_gen = b },
+        22u8 => { c.generate_podzol = b },
+        23u8 => { c.replace_vanilla_saplings = b },
+        24u8 => { c.generate_dirt_bucket_recipes = b },
+        25u8 => { c.generate_mega_seed_recipe = b },
+        26u8 => { c.swamp_oaks_in_water = clamp_i32(val_i32, 0i32, 2i32).to_u8() },
+        255u8 => { c = dt_config_default() },
+        _ => return false,
+    }
+    dt_config_clamp(mut c)
+    true
+}

@@ -1,0 +1,806 @@
+namespace dynamictrees
+
+// Canonical unwrapped `MCP1` item component codecs (DendroPotion, Staff, Seed),
+// `DTS1` v1 CRC-protected world persistence, bounded S2C/C2S network packets,
+// and `marrow:custom_crafting` evaluators (`seed_conversion`, `mega_seed`).
+
+/// Magic word `"DTS1"` (LE) for the persistent world save blob.
+pub const SAVE_MAGIC: u32 = 0x3153_5444u32
+/// Save blob format version.
+pub const SAVE_VERSION: u16 = 1u16
+/// Maximum persisted `root_species` entries.
+pub const SAVE_MAX_ROOTS: u32 = 200_000u32
+/// Maximum persisted `pending_drops` per falling tree.
+pub const MAX_FALL_DROPS: u64 = 16u64
+
+/// Decoded Woodland Staff component state.
+pub struct StaffData {
+    /// Stored species index (`SP_*`, default `SP_OAK`).
+    pub species: u8
+    /// Stored canopy `JoCode` (default `"JP"`).
+    pub code: str
+    /// Stored aerial-roots `JoCode` (empty when none).
+    pub roots_code: str
+    /// Crystal 24-bit RGB tint.
+    pub crystal_rgb: u32
+    /// Handle 24-bit RGB tint.
+    pub handle_rgb: u32
+    /// True when the staff cannot overwrite its stored code from a tree.
+    pub read_only: bool
+    /// Remaining uses (when `max_uses > 0`).
+    pub uses: u32
+    /// Maximum uses (`0` = no durability bar; single-use in survival, infinite in creative).
+    pub max_uses: u32
+}
+
+/// Returns default `StaffData`.
+pub fn staff_data_default() -> StaffData {
+    StaffData {
+        species: SP_OAK,
+        code: JC_DEFAULT.clone(),
+        roots_code: "".clone(),
+        crystal_rgb: STAFF_DEFAULT_CRYSTAL_RGB,
+        handle_rgb: STAFF_DEFAULT_HANDLE_RGB,
+        read_only: false,
+        uses: 0u32,
+        max_uses: 0u32,
+    }
+}
+
+priv fn nbt_put_str(mut b: std.bytes.Bytes, s: str) {
+    let n: u16 = if s.len() > 65535u64 { 65535u16 } else { s.len().to_u16() }
+    b.push_u16_be(n)
+    let i: u64 = 0u64
+    while i < n.to_u64() {
+        b.push_byte(s.byte(i))
+        i += 1u64
+    }
+}
+
+/// Encodes a canonical `minecraft:custom_model_data` unnamed-root NBT compound `{colors: [...]}`
+/// (1 or 2 RGB integers) compatible with both `WorldWrite.component_merge` and `Ui.component_intern_client`.
+pub fn encode_cmd_colors_nbt(c0: u32, c1: u32, two: bool) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(32u64)
+    b.push_byte(10u8) // TAG_Compound
+    b.push_u16_be(0u16)
+    b.push_byte(9u8) // TAG_List
+    nbt_put_str(mut b, "colors")
+    b.push_byte(3u8) // TAG_Int
+    b.push_u32_be(if two { 2u32 } else { 1u32 })
+    b.push_u32_be(c0 & 0x00FF_FFFFu32)
+    if two {
+        b.push_u32_be(c1 & 0x00FF_FFFFu32)
+    }
+    b.push_byte(0u8) // TAG_End
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Encodes a canonical unwrapped `MCP1` patch for `DendroPotion` variant `idx` (`0..=4`).
+pub fn encode_potion_mcp1(idx: u8) -> Vec<u8> {
+    let clamped: u8 = if idx > POTION_HARVEST { 0u8 } else { idx }
+    let p: component.ComponentPatch = component.ComponentPatch.new()
+    let raw: [u8; 1] = [clamped]
+    p.set_key(KEY_POTION_INDEX, raw)
+    let cmd: Vec<u8> = encode_cmd_colors_nbt(potion_rgb(clamped), 0u32, false)
+    p.set_key(component.KEY_CUSTOM_MODEL_DATA, cmd.view_of())
+    component.encode_patch(p)
+}
+
+/// Reads the `DendroPotion` variant index (`0..=4`) from an interned `meta_id`.
+pub fn read_potion_index(meta_id: u32) -> u8 needs { marrow.WorldRead } {
+    if meta_id == 0u32 || meta_id == marrow.META_ID_INVALID {
+        return POTION_BIOCHAR
+    }
+    let buf: [u8; 8] = [0u8; 8]
+    let rc: i64 = marrow.WorldRead.component_read(meta_id, dt_hash("potion_index"), mut buf)
+    if rc >= 1i64 {
+        let v: u8 = buf[0u64]
+        return if v > POTION_HARVEST { POTION_BIOCHAR } else { v }
+    }
+    POTION_BIOCHAR
+}
+
+priv fn u32_le_bytes(v: u32) -> [u8; 4] {
+    let b: [u8; 4] = [0u8; 4]
+    wire.put_u32_le(mut b, 0u64, v)
+    b
+}
+
+/// Encodes a canonical unwrapped `MCP1` patch for a Woodland Staff.
+pub fn encode_staff_mcp1(sd: StaffData) -> Vec<u8> {
+    let p: component.ComponentPatch = component.ComponentPatch.new()
+    let sp_id: str = "dynamictrees:${species_name(sd.species)}"
+    let sp_b: Vec<u8> = std.bytes.of_str(sp_id)
+    p.set_key(KEY_STAFF_SPECIES, sp_b.view_of())
+    let code_b: Vec<u8> = std.bytes.of_str(sd.code)
+    p.set_key(KEY_JOCODE, code_b.view_of())
+    if !sd.roots_code.is_empty() {
+        let rb: Vec<u8> = std.bytes.of_str(sd.roots_code)
+        p.set_key(KEY_ROOTS_JOCODE, rb.view_of())
+    }
+    let cb: [u8; 4] = u32_le_bytes(sd.crystal_rgb & 0x00FF_FFFFu32)
+    p.set_key(KEY_STAFF_COLOR, cb)
+    let hb: [u8; 4] = u32_le_bytes(sd.handle_rgb & 0x00FF_FFFFu32)
+    p.set_key(KEY_STAFF_HANDLE, hb)
+    let ro: [u8; 1] = [if sd.read_only { 1u8 } else { 0u8 }]
+    p.set_key(KEY_STAFF_READ_ONLY, ro)
+    if sd.max_uses > 0u32 {
+        let ub: [u8; 4] = u32_le_bytes(sd.uses)
+        let mb: [u8; 4] = u32_le_bytes(sd.max_uses)
+        p.set_key(KEY_STAFF_USES, ub)
+        p.set_key(KEY_STAFF_MAX_USES, mb)
+    }
+    let cmd: Vec<u8> = encode_cmd_colors_nbt(sd.handle_rgb, sd.crystal_rgb, true)
+    p.set_key(component.KEY_CUSTOM_MODEL_DATA, cmd.view_of())
+    component.encode_patch(p)
+}
+
+priv fn read_comp_str(meta_id: u32, key_hash: u64) -> str needs { marrow.WorldRead } {
+    let buf: [u8; 1024] = [0u8; 1024]
+    let rc: i64 = marrow.WorldRead.component_read(meta_id, key_hash, mut buf)
+    if rc <= 0i64 {
+        return "".clone()
+    }
+    let n: u64 = if rc.to_u64() > buf.len() { buf.len() } else { rc.to_u64() }
+    std.text.from_utf8_slice(buf[0u64..n]) ?? "".clone()
+}
+
+priv fn read_comp_u32(meta_id: u32, key_hash: u64, def: u32) -> u32 needs { marrow.WorldRead } {
+    let buf: [u8; 8] = [0u8; 8]
+    let rc: i64 = marrow.WorldRead.component_read(meta_id, key_hash, mut buf)
+    if rc >= 4i64 { wire.get_u32_le(buf, 0u64) } else { def }
+}
+
+/// Reads `StaffData` from an interned `meta_id` (returns defaults for `0`).
+pub fn read_staff_data(meta_id: u32) -> StaffData needs { marrow.WorldRead } {
+    let sd: StaffData = staff_data_default()
+    if meta_id == 0u32 || meta_id == marrow.META_ID_INVALID {
+        return move sd
+    }
+    let sp_s: str = read_comp_str(meta_id, dt_hash("species"))
+    if !sp_s.is_empty() {
+        let si: u8 = species_from_id(sp_s)
+        if si != IDX_NONE {
+            sd.species = si
+            sd.handle_rgb = family_spec(species_spec(si).family).bark_rgb
+        }
+    }
+    let cd: str = read_comp_str(meta_id, dt_hash("code"))
+    if !cd.is_empty() {
+        sd.code = move cd
+    }
+    sd.roots_code = read_comp_str(meta_id, dt_hash("roots_code"))
+    sd.crystal_rgb = read_comp_u32(meta_id, dt_hash("color"), sd.crystal_rgb) & 0x00FF_FFFFu32
+    sd.handle_rgb = read_comp_u32(meta_id, dt_hash("handle_color"), sd.handle_rgb) & 0x00FF_FFFFu32
+    let rb: [u8; 4] = [0u8; 4]
+    if marrow.WorldRead.component_read(meta_id, dt_hash("read_only"), mut rb) >= 1i64 {
+        sd.read_only = rb[0u64] != 0u8
+    }
+    sd.max_uses = read_comp_u32(meta_id, dt_hash("max_uses"), 0u32)
+    sd.uses = read_comp_u32(meta_id, dt_hash("uses"), sd.max_uses)
+    move sd
+}
+
+/// Reads optional `Seed` overrides `(code, force_plant, lifespan_ticks)` (`0` = use config).
+pub fn read_seed_meta(meta_id: u32) -> (str, bool, i32) needs { marrow.WorldRead } {
+    if meta_id == 0u32 || meta_id == marrow.META_ID_INVALID {
+        return ("".clone(), false, 0i32)
+    }
+    let code: str = read_comp_str(meta_id, dt_hash("code"))
+    let rb: [u8; 4] = [0u8; 4]
+    let fp: bool = marrow.WorldRead.component_read(meta_id, dt_hash("force_plant"), mut rb) >= 1i64 && rb[0u64] != 0u8
+    let ls: u32 = read_comp_u32(meta_id, dt_hash("lifespan"), 0u32)
+    let lsi: i32 = if ls > 6000u32 { 6000i32 } else { ls.to_i32() }
+    (move code, fp, lsi)
+}
+
+// ---------------------------------------------------------------------------
+// Persistent server types & `DTS1` v1 save/load codec
+// ---------------------------------------------------------------------------
+
+/// One item drop queued on a `FallingTreeServer` (guaranteed single-drop on landing or reload).
+@derive(Copy, Eq)
+pub struct PendingDrop {
+    /// Canonical item `xxh64` hash.
+    pub item_hash: u64
+    /// Total item count (split into `<= 64` stacks when spawned).
+    pub count: u32
+}
+
+/// One relative block inside a falling tree snapshot (8 bytes on the wire).
+@derive(Copy, Eq)
+pub struct FallBlock {
+    /// Relative X from cut base (`-64..=64`).
+    pub dx: i8
+    /// Relative Y from cut base (`-32..=120`).
+    pub dy: i8
+    /// Relative Z from cut base (`-64..=64`).
+    pub dz: i8
+    /// `1` if leaf/wart block, `0` if branch/root.
+    pub is_leaf: u8
+    /// Global runtime `BlockState` ID.
+    pub state_id: u32
+}
+
+/// Server-authoritative active `FallingTreeEntity` simulation record.
+pub struct FallingTreeServer {
+    /// Unique monotonic ID (also used as S2C key and client sound voice ID).
+    pub id: u64
+    /// Spawned `MarrowPlainEntity` handle (`0` if none/reloaded).
+    pub entity_bits: u64
+    /// Dimension ID.
+    pub dim: i32
+    /// Cut base block coordinate.
+    pub base: Pos3
+    /// Current pivot Y in world space.
+    pub cur_y: f64
+    /// Vertical velocity (blocks/tick).
+    pub vy: f64
+    /// Horizontal direction the tree falls toward (`N/S/W/E`).
+    pub tool_dir: u8
+    /// Species index (`SP_*`).
+    pub species: u8
+    /// True when pruning a small side branch (`PhysicsAnimationHandler` style).
+    pub is_branch: bool
+    /// True when the snapshot contains at least one leaf block.
+    pub has_leaves: bool
+    /// Total volume in log units.
+    pub vol_logs: f32
+    /// Center-of-mass Y offset above `base`.
+    pub mass_y: f32
+    /// Current tilt angle in degrees (`0..=95`).
+    pub angle_deg: f32
+    /// Angular speed in degrees/tick.
+    pub fall_speed: f32
+    /// Elapsed ticks since spawn.
+    pub age: u32
+    /// Tick when base first touched ground (`-1` if airborne).
+    pub touched_tick: i32
+    /// Number of ground bounces completed.
+    pub bounces: u8
+    /// True once base is resting on solid ground.
+    pub on_ground: bool
+    /// True once the water-splash sound has played.
+    pub hit_water: bool
+    /// True once the landing sound has played.
+    pub end_sound_played: bool
+    /// True once `drops` have been spawned (strict single-drop guard).
+    pub dropped: bool
+    /// Height of highest branch above `base`.
+    pub max_dy: i32
+    /// Exact `NetVolume` + leaf drops waiting to spawn on landing.
+    pub drops: Vec<PendingDrop>
+    /// Entity IDs already damaged by this falling tree (hit once each).
+    pub hit_entities: Vec<u64>
+}
+
+/// Client-side mirrored falling tree used by `on_world_render_instanced`.
+pub struct FallingTreeClient {
+    /// Server-assigned falling tree ID (also client sound voice ID).
+    pub id: u64
+    /// Dimension ID.
+    pub dim: i32
+    /// Cut base block coordinate.
+    pub base: Pos3
+    /// Current pivot Y.
+    pub cur_y: f64
+    /// Horizontal fall direction.
+    pub tool_dir: u8
+    /// Species index.
+    pub species: u8
+    /// True if small branch.
+    pub is_branch: bool
+    /// True if has leaves.
+    pub has_leaves: bool
+    /// Volume in logs.
+    pub vol_logs: f32
+    /// Current tilt angle (degrees).
+    pub angle_deg: f32
+    /// Previous tick tilt angle for smooth interpolation.
+    pub prev_angle_deg: f32
+    /// Angular speed (deg/tick) for client extrapolation.
+    pub fall_speed: f32
+    /// Center-of-mass Y.
+    pub mass_y: f32
+    /// Client age in ticks (safety timeout cleanup).
+    pub age: u32
+    /// True once start voice was stopped.
+    pub voice_stopped: bool
+    /// Packed relative blocks to draw with `WORLD_ITEM_FLAG_BLOCK_STATE`.
+    pub blocks: Vec<FallBlock>
+}
+
+/// Active `LingeringEffectorEntity` (for `Burgeoning` `GrowthSubstance`).
+@derive(Copy, Eq)
+pub struct LingeringEffector {
+    /// Rooty soil position.
+    pub root: PosKey
+    /// Spawned `MarrowPlainEntity` handle bits (`0` after reload).
+    pub entity_bits: u64
+    /// Elapsed ticks.
+    pub ticks: u32
+    /// Pulses already delivered.
+    pub pulses_done: u32
+    /// Maximum pulses (`64` safety bound in practice, `0` = until fertility hits 0).
+    pub max_pulses: u32
+}
+
+/// Server-side persistent world state (saved under `SAVE_KEY_WORLD`).
+pub struct DtStore {
+    /// Exact species stored for `rooty_*` blocks (replaces `SpeciesBlockEntity`).
+    pub root_species: Map<PosKey, u8>
+    /// Active lingering growth effectors.
+    pub effectors: Vec<LingeringEffector>
+    /// Active in-flight falling trees (persisted for zero-void, zero-dupe reload).
+    pub falling: Vec<FallingTreeServer>
+    /// Coordinate XOR set by `/dt setcoordxor`.
+    pub coord_xor: i32
+    /// Monotonic falling-tree ID counter.
+    pub next_fall_id: u64
+}
+
+/// Creates an empty `DtStore`.
+pub fn dt_store_new() -> DtStore {
+    DtStore {
+        root_species: Map.new<PosKey, u8>(),
+        effectors: Vec.new<LingeringEffector>(),
+        falling: Vec.new<FallingTreeServer>(),
+        coord_xor: 0i32,
+        next_fall_id: 1u64,
+    }
+}
+
+/// Clears all entries in `s`.
+pub fn dt_store_clear(mut s: DtStore) {
+    s.root_species = Map.new<PosKey, u8>()
+    s.effectors.clear()
+    s.falling.clear()
+    s.coord_xor = 0i32
+    s.next_fall_id = 1u64
+}
+
+/// Encodes `s` into a CRC32-protected `DTS1` v1 binary blob.
+pub fn encode_dt_store(s: DtStore) -> Vec<u8> {
+    let keys: [PosKey] = s.root_species.keys_view()
+    let r_cnt: u64 = if keys.len() > SAVE_MAX_ROOTS.to_u64() { SAVE_MAX_ROOTS.to_u64() } else { keys.len() }
+    let e_cnt: u64 = if s.effectors.len() > MAX_ACTIVE_EFFECTORS { MAX_ACTIVE_EFFECTORS } else { s.effectors.len() }
+    let f_cnt: u64 = if s.falling.len() > MAX_ACTIVE_FALLING { MAX_ACTIVE_FALLING } else { s.falling.len() }
+
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(36u64 + r_cnt * 17u64 + e_cnt * 28u64 + f_cnt * 64u64)
+    b.push_u32_le(SAVE_MAGIC)
+    b.push_u16_le(SAVE_VERSION)
+    b.push_u16_le(0u16)
+    b.push_u32_le(s.coord_xor.to_u32())
+    b.push_u64_le(s.next_fall_id)
+    b.push_u32_le(r_cnt.to_u32())
+    b.push_u32_le(e_cnt.to_u32())
+    b.push_u32_le(f_cnt.to_u32())
+
+    let i: u64 = 0u64
+    while i < r_cnt {
+        let k: PosKey = keys[i]
+        let sp: u8 = s.root_species.lookup(k) ?? SP_OAK
+        b.push_u32_le(k.dim.to_u32())
+        b.push_u32_le(k.x.to_u32())
+        b.push_u32_le(k.y.to_u32())
+        b.push_u32_le(k.z.to_u32())
+        b.push_byte(sp)
+        i += 1u64
+    }
+
+    i = 0u64
+    while i < e_cnt {
+        let ef: LingeringEffector = s.effectors[i]
+        b.push_u32_le(ef.root.dim.to_u32())
+        b.push_u32_le(ef.root.x.to_u32())
+        b.push_u32_le(ef.root.y.to_u32())
+        b.push_u32_le(ef.root.z.to_u32())
+        b.push_u32_le(ef.ticks)
+        b.push_u32_le(ef.pulses_done)
+        b.push_u32_le(ef.max_pulses)
+        i += 1u64
+    }
+
+    // Persist undropped falling-tree payloads so reload drops them exactly once.
+    i = 0u64
+    while i < f_cnt {
+        let ft_dim: i32 = s.falling[i].dim
+        let ft_base: Pos3 = s.falling[i].base
+        let ft_sp: u8 = s.falling[i].species
+        let ft_dir: u8 = s.falling[i].tool_dir
+        let ft_dropped: bool = s.falling[i].dropped
+        let d_cnt: u64 = if ft_dropped {
+            0u64
+        } else if s.falling[i].drops.len() > MAX_FALL_DROPS {
+            MAX_FALL_DROPS
+        } else {
+            s.falling[i].drops.len()
+        }
+        b.push_u32_le(ft_dim.to_u32())
+        b.push_u32_le(ft_base.x.to_u32())
+        b.push_u32_le(ft_base.y.to_u32())
+        b.push_u32_le(ft_base.z.to_u32())
+        b.push_byte(ft_sp)
+        b.push_byte(ft_dir)
+        b.push_byte(if ft_dropped { 1u8 } else { 0u8 })
+        b.push_byte(d_cnt.to_u8())
+        let di: u64 = 0u64
+        while di < d_cnt {
+            let pd: PendingDrop = s.falling[i].drops[di]
+            b.push_u64_le(pd.item_hash)
+            b.push_u32_le(pd.count)
+            di += 1u64
+        }
+        i += 1u64
+    }
+
+    let crc: u32 = std.hash.crc32(b.view_of())
+    b.push_u32_le(crc)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Decodes and validates a `DTS1` v1 save blob. Fails closed (`.None`) on any corruption or truncation.
+pub fn decode_dt_store(raw: [u8]) -> Option<DtStore> {
+    if raw.len() < 36u64 || raw.len() > MAX_SAVE_BYTES {
+        return .None
+    }
+    let body_len: u64 = raw.len() - 4u64
+    let want_crc: u32 = wire.get_u32_le(raw, body_len)
+    if std.hash.crc32(raw[0u64..body_len]) != want_crc {
+        return .None
+    }
+    if wire.get_u32_le(raw, 0u64) != SAVE_MAGIC || wire.get_u16_le(raw, 4u64) != SAVE_VERSION {
+        return .None
+    }
+    if wire.get_u16_le(raw, 6u64) != 0u16 {
+        return .None
+    }
+    let coord_xor: i32 = wire.get_i32_le(raw, 8u64)
+    let next_id: u64 = wire.get_u64_le(raw, 12u64)
+    let r_cnt: u32 = wire.get_u32_le(raw, 20u64)
+    let e_cnt: u32 = wire.get_u32_le(raw, 24u64)
+    let f_cnt: u32 = wire.get_u32_le(raw, 28u64)
+    if r_cnt > SAVE_MAX_ROOTS || e_cnt.to_u64() > MAX_ACTIVE_EFFECTORS || f_cnt.to_u64() > MAX_ACTIVE_FALLING {
+        return .None
+    }
+
+    let off: u64 = 32u64
+    let need_re: u64 = r_cnt.to_u64() * 17u64 + e_cnt.to_u64() * 28u64
+    if off + need_re > body_len {
+        return .None
+    }
+    let out: DtStore = dt_store_new()
+    out.coord_xor = coord_xor
+    out.next_fall_id = if next_id == 0u64 { 1u64 } else { next_id }
+
+    let i: u32 = 0u32
+    while i < r_cnt {
+        let k: PosKey = pos_key(
+            wire.get_i32_le(raw, off),
+            wire.get_i32_le(raw, off + 4u64),
+            wire.get_i32_le(raw, off + 8u64),
+            wire.get_i32_le(raw, off + 12u64),
+        )
+        let sp: u8 = raw[off + 16u64]
+        if sp >= SPECIES_COUNT {
+            return .None
+        }
+        out.root_species.insert(k, sp)
+        off += 17u64
+        i += 1u32
+    }
+
+    i = 0u32
+    while i < e_cnt {
+        let k: PosKey = pos_key(
+            wire.get_i32_le(raw, off),
+            wire.get_i32_le(raw, off + 4u64),
+            wire.get_i32_le(raw, off + 8u64),
+            wire.get_i32_le(raw, off + 12u64),
+        )
+        out.effectors.push(LingeringEffector {
+            root: k,
+            entity_bits: 0u64,
+            ticks: wire.get_u32_le(raw, off + 16u64),
+            pulses_done: wire.get_u32_le(raw, off + 20u64),
+            max_pulses: wire.get_u32_le(raw, off + 24u64),
+        })
+        off += 28u64
+        i += 1u32
+    }
+
+    i = 0u32
+    while i < f_cnt {
+        if off + 20u64 > body_len {
+            return .None
+        }
+        let dim: i32 = wire.get_i32_le(raw, off)
+        let bx: i32 = wire.get_i32_le(raw, off + 4u64)
+        let by: i32 = wire.get_i32_le(raw, off + 8u64)
+        let bz: i32 = wire.get_i32_le(raw, off + 12u64)
+        let sp: u8 = raw[off + 16u64]
+        let td: u8 = raw[off + 17u64]
+        let dr: u8 = raw[off + 18u64]
+        let dc: u64 = raw[off + 19u64].to_u64()
+        off += 20u64
+        if sp >= SPECIES_COUNT || dc > MAX_FALL_DROPS || off + dc * 12u64 > body_len {
+            return .None
+        }
+        let drops: Vec<PendingDrop> = Vec.with_capacity<PendingDrop>(dc)
+        let di: u64 = 0u64
+        while di < dc {
+            let ih: u64 = wire.get_u64_le(raw, off)
+            let cnt: u32 = wire.get_u32_le(raw, off + 8u64)
+            if ih == 0u64 || cnt == 0u32 || cnt > 65_535u32 {
+                return .None
+            }
+            drops.push(PendingDrop { item_hash: ih, count: cnt })
+            off += 12u64
+            di += 1u64
+        }
+        if dr == 0u8 && !drops.is_empty() {
+            // Set age high so the first post-reload server tick settles and drops cleanly once.
+            let fid: u64 = out.next_fall_id
+            out.next_fall_id += 1u64
+            out.falling.push(FallingTreeServer {
+                id: fid,
+                entity_bits: 0u64,
+                dim,
+                base: pos3(bx, by, bz),
+                cur_y: by.to_f64(),
+                vy: 0.0f64,
+                tool_dir: if td >= 2u8 && td <= 5u8 { td } else { DIR_SOUTH },
+                species: sp,
+                is_branch: false,
+                has_leaves: false,
+                vol_logs: 1.0f32,
+                mass_y: 2.0f32,
+                angle_deg: 90.0f32,
+                fall_speed: 0.0f32,
+                age: 999u32,
+                touched_tick: 0i32,
+                bounces: 3u8,
+                on_ground: true,
+                hit_water: false,
+                end_sound_played: true,
+                dropped: false,
+                max_dy: 1i32,
+                drops: move drops,
+                hit_entities: Vec.new<u64>(),
+            })
+        }
+        i += 1u32
+    }
+    if off != body_len {
+        return .None
+    }
+    .Some(move out)
+}
+
+// ---------------------------------------------------------------------------
+// Network packets (S2C & C2S)
+// ---------------------------------------------------------------------------
+
+/// Encodes `PKT_S2C_FALL_SPAWN` (header 40 B + up to `960` 8-byte `FallBlock`s = `<= 7720` B).
+pub fn encode_s2c_fall_spawn(ft: FallingTreeServer, blocks: [FallBlock], start: u64, count: u64, is_first: bool) -> Vec<u8> {
+    let n: u64 = if count > 960u64 { 960u64 } else { count }
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(40u64 + n * 8u64)
+    b.push_byte(PKT_S2C_FALL_SPAWN)
+    let fl: u8 = (if ft.is_branch { 1u8 } else { 0u8 })
+        | (if ft.has_leaves { 2u8 } else { 0u8 })
+        | (if is_first { 4u8 } else { 0u8 })
+    b.push_byte(fl)
+    b.push_byte(ft.tool_dir)
+    b.push_byte(ft.species)
+    b.push_u64_le(ft.id)
+    b.push_u32_le(ft.dim.to_u32())
+    b.push_u32_le(ft.base.x.to_u32())
+    b.push_u32_le(ft.base.y.to_u32())
+    b.push_u32_le(ft.base.z.to_u32())
+    b.push_u32_le(ft.vol_logs.to_bits())
+    b.push_u32_le(ft.mass_y.to_bits())
+    b.push_u32_le(n.to_u32())
+    let i: u64 = 0u64
+    while i < n && start + i < blocks.len() {
+        let fb: FallBlock = blocks[start + i]
+        b.push_byte(fb.dx.to_u8())
+        b.push_byte(fb.dy.to_u8())
+        b.push_byte(fb.dz.to_u8())
+        b.push_byte(fb.is_leaf)
+        b.push_u32_le(fb.state_id)
+        i += 1u64
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Encodes `PKT_S2C_FALL_STATE` (26 bytes).
+pub fn encode_s2c_fall_state(id: u64, cur_y: f64, angle_deg: f32, fall_speed: f32, flags: u8) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(26u64)
+    b.push_byte(PKT_S2C_FALL_STATE)
+    b.push_byte(flags)
+    b.push_u64_le(id)
+    b.push_u64_le(cur_y.to_bits())
+    b.push_u32_le(angle_deg.to_bits())
+    b.push_u32_le(fall_speed.to_bits())
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Encodes `PKT_S2C_FALL_REMOVE` (10 bytes).
+pub fn encode_s2c_fall_remove(id: u64, burst: bool) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(10u64)
+    b.push_byte(PKT_S2C_FALL_REMOVE)
+    b.push_byte(if burst { 1u8 } else { 0u8 })
+    b.push_u64_le(id)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Encodes `PKT_S2C_CLIPBOARD` (bounded to `MAX_JOCODE_BYTES`).
+pub fn encode_s2c_clipboard(text: str) -> Vec<u8> {
+    let n: u64 = if text.len() > MAX_JOCODE_BYTES { MAX_JOCODE_BYTES } else { text.len() }
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(3u64 + n)
+    b.push_byte(PKT_S2C_CLIPBOARD)
+    b.push_u16_le(n.to_u16())
+    let i: u64 = 0u64
+    while i < n {
+        b.push_byte(text.byte(i))
+        i += 1u64
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Encodes `PKT_C2S_CONFIG_SET` (6 bytes: tag, field_id, val_i32 LE).
+pub fn encode_c2s_config_set(field_id: u8, val_i32: i32) -> [u8; 6] {
+    let out: [u8; 6] = [0u8; 6]
+    out[0u64] = PKT_C2S_CONFIG_SET
+    out[1u64] = field_id
+    wire.put_i32_le(mut out, 2u64, val_i32)
+    out
+}
+
+/// Decodes and strictly validates `PKT_C2S_CONFIG_SET` (exact 6 bytes).
+@budget(max_heap_allocs: 0)
+pub fn decode_c2s_config_set(raw: [u8]) -> Option<(u8, i32)> {
+    if raw.len() != 6u64 || raw[0u64] != PKT_C2S_CONFIG_SET {
+        return .None
+    }
+    let fid: u8 = raw[1u64]
+    if fid > 26u8 && fid != 255u8 {
+        return .None
+    }
+    .Some((fid, wire.get_i32_le(raw, 2u64)))
+}
+
+// ---------------------------------------------------------------------------
+// Custom crafting evaluators (`marrow:custom_crafting`)
+// ---------------------------------------------------------------------------
+
+/// Builds a `StackHandle` for `(item_hash, count, meta_id)`.
+@budget(max_heap_allocs: 0)
+pub fn make_stack(item_hash: u64, count: i64, meta_id: u32) -> marrow.StackHandle {
+    if item_hash == 0u64 || count <= 0i64 {
+        return marrow.stack_handle_empty()
+    }
+    marrow.StackHandle {
+        key: resource.key_from_bits(item_hash),
+        amount: count,
+        aux_val: meta_id.to_u64(),
+    }
+}
+
+/// Extracts the raw `item_hash` from a `StackHandle` (`0` if empty).
+@budget(max_heap_allocs: 0)
+pub fn stack_hash(s: marrow.StackHandle) -> u64 {
+    if s.amount <= 0i64 { 0u64 } else { s.key.bits }
+}
+
+/// Evaluates `dynamictrees:seed_conversion` (dirt_bucket + sapling <-> seed, keeping `dirt_bucket`!).
+pub fn eval_seed_conversion(slots: [marrow.StackHandle], enabled: bool) -> Option<marrow.CraftOutput> {
+    if !enabled {
+        return .None
+    }
+    let bucket_h: u64 = dt_hash("dirt_bucket")
+    let bucket_idx: i32 = -1i32
+    let other_h: u64 = 0u64
+    let non_empty: u32 = 0u32
+    let i: u64 = 0u64
+    while i < slots.len() {
+        let h: u64 = stack_hash(slots[i])
+        if h != 0u64 {
+            non_empty += 1u32
+            if non_empty > 2u32 {
+                return .None
+            }
+            if h == bucket_h && bucket_idx < 0i32 {
+                bucket_idx = i.to_i32()
+            } else {
+                other_h = h
+            }
+        }
+        i += 1u64
+    }
+    if non_empty != 2u32 || bucket_idx < 0i32 || other_h == 0u64 {
+        return .None
+    }
+    // 1. Vanilla sapling/apple/azalea/fungus -> seed
+    let out_h: u64 = 0u64
+    let (s_idx, _rep): (u8, bool) = vanilla_sapling_to_seed(other_h)
+    if s_idx != IDX_NONE {
+        out_h = dt_hash(seed_item_path(s_idx))
+    } else {
+        // 2. Seed -> vanilla sapling (when bidirectional)
+        let sd: u8 = seed_from_item_hash(other_h)
+        if sd != IDX_NONE {
+            out_h = seed_to_vanilla_sapling_hash(sd)
+        }
+    }
+    if out_h == 0u64 {
+        return .None
+    }
+    let rems: Vec<marrow.StackHandle> = Vec.with_capacity<marrow.StackHandle>(slots.len())
+    i = 0u64
+    while i < slots.len() {
+        if i.to_i32() == bucket_idx {
+            // Preserve the Dirt Bucket as its own crafting remainder (zero consumption, zero dupe).
+            rems.push(make_stack(bucket_h, 1i64, 0u32))
+        } else {
+            rems.push(marrow.stack_handle_empty())
+        }
+        i += 1u64
+    }
+    .Some(marrow.CraftOutput {
+        result: make_stack(out_h, 1i64, 0u32),
+        remainders: move rems,
+    })
+}
+
+/// Evaluates `dynamictrees:mega_seed` (2x2 of 4 identical pre-mega seeds -> 1 mega seed).
+pub fn eval_mega_seed(width: u8, height: u8, slots: [marrow.StackHandle], enabled: bool) -> Option<marrow.CraftOutput> {
+    if !enabled || width != 2u8 || height != 2u8 || slots.len() != 4u64 {
+        return .None
+    }
+    let h0: u64 = stack_hash(slots[0u64])
+    if h0 == 0u64 {
+        return .None
+    }
+    let i: u64 = 1u64
+    while i < 4u64 {
+        if stack_hash(slots[i]) != h0 {
+            return .None
+        }
+        i += 1u64
+    }
+    let sd: u8 = seed_from_item_hash(h0)
+    if sd == IDX_NONE {
+        return .None
+    }
+    let sp: u8 = seed_species(sd)
+    let mega: u8 = species_spec(sp).mega_species
+    if mega == IDX_NONE {
+        return .None
+    }
+    let mega_sd: u8 = species_spec(mega).seed_idx
+    if mega_sd == IDX_NONE {
+        return .None
+    }
+    .Some(marrow.CraftOutput {
+        result: make_stack(dt_hash(seed_item_path(mega_sd)), 1i64, 0u32),
+        remainders: Vec.new<marrow.StackHandle>(),
+    })
+}
+/// Evaluates a chained `marrow:custom_brewing` `DendroPotion` recipe (`[input, reagent]`).
+/// Accepts only `Biochar` (`index == 0`) as input so finished potions cannot be overwritten.
+pub fn eval_dendro_brewing(slots: [marrow.StackHandle], input_potion_idx: u8, expected_reagent: u64, out_potion_idx: u8) -> Option<u8> {
+    if slots.len() < 2u64 {
+        return .None
+    }
+    if stack_hash(slots[0u64]) != dt_hash("dendro_potion") || input_potion_idx != POTION_BIOCHAR {
+        return .None
+    }
+    if stack_hash(slots[1u64]) != expected_reagent {
+        return .None
+    }
+    if out_potion_idx == 0u8 || out_potion_idx >= POTION_ACTIVE_COUNT {
+        return .None
+    }
+    .Some(out_potion_idx)
+}

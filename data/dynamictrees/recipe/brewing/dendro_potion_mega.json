@@ -1,0 +1,9 @@
+{
+  "type": "marrow:custom_brewing",
+  "id": "dynamictrees:dendro_potion_mega",
+  "input": "dynamictrees:dendro_potion",
+  "reagent": "minecraft:brown_mushroom",
+  "output": {
+    "id": "dynamictrees:dendro_potion"
+  }
+}

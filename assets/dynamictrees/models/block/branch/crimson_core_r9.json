@@ -1,0 +1,7 @@
+{
+  "parent": "dynamictrees:block/branch/tpl_core_r9",
+  "textures": {
+    "bark": "minecraft:block/crimson_stem",
+    "rings": "minecraft:block/crimson_stem_top"
+  }
+}

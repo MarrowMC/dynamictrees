@@ -1,0 +1,9 @@
+{
+  "type": "marrow:custom_brewing",
+  "id": "dynamictrees:dendro_potion_burgeoning",
+  "input": "dynamictrees:dendro_potion",
+  "reagent": "minecraft:bone_block",
+  "output": {
+    "id": "dynamictrees:dendro_potion"
+  }
+}

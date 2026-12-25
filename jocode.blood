@@ -1,0 +1,236 @@
+namespace dynamictrees
+
+// Exact upstream `JoCode` Base64 encoder, decoder, rotation matrix,
+// iterative bounded `CoderNode` compiler, and upstream table picker.
+// Two 3-bit instructions are packed per Base64 character:
+//   0..5 = Direction (D, U, N, S, W, E), 6 = FORK, 7 = RETURN.
+
+/// `JoCode` instruction: push fork position.
+pub const JC_FORK: u8 = 6u8
+/// `JoCode` instruction: pop/return to last fork position.
+pub const JC_RETURN: u8 = 7u8
+/// Default minimal `JoCode` (`"JP"` = `UP, UP, UP, RETURN`).
+pub const JC_DEFAULT: str = "JP"
+
+priv const B64_ALPHABET: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+@budget(max_heap_allocs: 0)
+priv fn b64_decode_byte(b: u8) -> i32 {
+    if b >= 'A' && b <= 'Z' { return (b - 'A').to_i32() }
+    if b >= 'a' && b <= 'z' { return 26i32 + (b - 'a').to_i32() }
+    if b >= '0' && b <= '9' { return 52i32 + (b - '0').to_i32() }
+    if b == '+' { return 62i32 }
+    if b == '/' { return 63i32 }
+    -1i32
+}
+
+/// Maps a single 3-bit `JoCode` instruction through upstream `JoCode.dirmap[facing]`.
+@budget(max_heap_allocs: 0)
+pub fn jocode_map_dir(facing: u8, ins: u8) -> u8 {
+    let c: u8 = ins & 7u8
+    if c < 2u8 || c >= 6u8 {
+        return c
+    }
+    match facing {
+        // SOUTH (180): N<->S, W<->E
+        3u8 => match c { 2u8 => 3u8, 3u8 => 2u8, 4u8 => 5u8, _ => 4u8 },
+        // WEST (90 CW): N->E, S->W, W->N, E->S
+        4u8 => match c { 2u8 => 5u8, 3u8 => 4u8, 4u8 => 2u8, _ => 3u8 },
+        // EAST (90 CCW): N->W, S->E, W->S, E->N
+        5u8 => match c { 2u8 => 4u8, 3u8 => 5u8, 4u8 => 3u8, _ => 2u8 },
+        // DOWN, UP, NORTH: identity
+        _ => c,
+    }
+}
+
+/// Maps a single 3-bit `JoCode` instruction through upstream `unfacingMap` (swaps W and E).
+@budget(max_heap_allocs: 0)
+pub fn jocode_unmap_dir(facing: u8, ins: u8) -> u8 {
+    let uf: u8 = if facing == DIR_WEST { DIR_EAST } else if facing == DIR_EAST { DIR_WEST } else { facing }
+    jocode_map_dir(uf, ins)
+}
+
+/// Decodes a Base64 `JoCode` string into 3-bit instructions (`0..=7`), capped at `MAX_JOCODE_BYTES`.
+pub fn jocode_decode(code: str) -> Vec<u8> {
+    let lim: u64 = if code.len() > MAX_JOCODE_BYTES { MAX_JOCODE_BYTES } else { code.len() }
+    let out: Vec<u8> = Vec.with_capacity<u8>(lim * 2u64)
+    let i: u64 = 0u64
+    while i < lim {
+        let v: i32 = b64_decode_byte(code.byte(i))
+        if v >= 0i32 {
+            let u: u8 = v.to_u8()
+            out.push((u >> 3u8) & 7u8)
+            out.push(u & 7u8)
+        }
+        i += 1u64
+    }
+    move out
+}
+
+/// Encodes 3-bit instructions (`0..=7`) into an upstream Base64 `JoCode` string
+/// (padding an odd instruction count with `JC_RETURN`).
+pub fn jocode_encode(ins: [u8]) -> str {
+    let n: u64 = ins.len()
+    let max_n: u64 = MAX_JOCODE_BYTES * 2u64
+    let lim: u64 = if n > max_n { max_n } else { n }
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity((lim + 1u64) / 2u64)
+    let i: u64 = 0u64
+    while i < lim {
+        let hi: u8 = ins[i] & 7u8
+        let lo: u8 = if i + 1u64 < lim { ins[i + 1u64] & 7u8 } else { JC_RETURN }
+        let idx: u64 = ((hi << 3u8) | lo).to_u64()
+        b.push_byte(B64_ALPHABET.byte(idx))
+        i += 2u64
+    }
+    b.to_str() ?? "".clone()
+}
+
+/// Rotates a `JoCode` string so its North faces `facing` (`DIR_*`).
+pub fn jocode_rotate(code: str, facing: u8) -> str {
+    let ins: Vec<u8> = jocode_decode(code)
+    let i: u64 = 0u64
+    while i < ins.len() {
+        ins[i] = jocode_map_dir(facing, ins[i])
+        i += 1u64
+    }
+    jocode_encode(ins.view_of())
+}
+
+/// Rotates a `JoCode` string by `turns` 90-degree steps (`0..=3`).
+pub fn jocode_rotate_turns(code: str, turns: i32) -> str {
+    jocode_rotate(code, turns_to_dir(turns))
+}
+
+/// One node in the iterative `CoderNode` tree compiler.
+@derive(Copy, Eq)
+pub struct CoderLink {
+    /// Child node index for each of the 6 directions (`0xFFFF_FFFF` = none).
+    pub children: [u32; 6]
+    /// Number of remaining fork branches (children count minus 1 when `>= 2`).
+    pub forks: u8
+}
+
+@derive(Copy, Eq)
+priv struct CoderFrame {
+    pub node: u32
+    pub next_dir: u8
+    pub close_return: bool
+}
+
+/// Compiles a pre-built tree of `CoderLink`s (root at index `0`) into `JoCode` instructions
+/// iteratively (zero recursion, bounded by `MAX_JOCODE_BYTES * 2`).
+pub fn jocode_compile_links(mut links: Vec<CoderLink>, facing: u8) -> str {
+    if links.is_empty() {
+        return "".clone()
+    }
+    let ins: Vec<u8> = Vec.with_capacity<u8>(links.len() * 2u64)
+    let stack: Vec<CoderFrame> = Vec.with_capacity<CoderFrame>(64u64)
+    stack.push(CoderFrame { node: 0u32, next_dir: 0u8, close_return: false })
+    let max_ins: u64 = MAX_JOCODE_BYTES * 2u64
+
+    while !stack.is_empty() && ins.len() < max_ins {
+        let top_i: u64 = stack.len() - 1u64
+        let fr: CoderFrame = stack[top_i]
+        let ni: u64 = fr.node.to_u64()
+        let found: bool = false
+        let d: u8 = fr.next_dir
+        while d < 6u8 {
+            let ch: u32 = links[ni].children[d.to_u64()]
+            if ch != 0xFFFF_FFFFu32 && ch.to_u64() < links.len() {
+                stack[top_i] = CoderFrame { node: fr.node, next_dir: d + 1u8, close_return: fr.close_return }
+                let need_fork: bool = links[ni].forks > 0u8
+                if need_fork {
+                    ins.push(JC_FORK)
+                    let cur_l: CoderLink = links[ni]
+                    links[ni] = CoderLink { children: cur_l.children, forks: cur_l.forks - 1u8 }
+                }
+                ins.push(jocode_map_dir(facing, d))
+                stack.push(CoderFrame { node: ch, next_dir: 0u8, close_return: need_fork })
+                found = true
+                break
+            }
+            d += 1u8
+        }
+        if !found {
+            let _ = stack.pop() ?? fr
+            if fr.close_return {
+                ins.push(JC_RETURN)
+            }
+        }
+    }
+    jocode_encode(ins.view_of())
+}
+
+/// Counts matching lines in `species_jocode_table(species_idx)` for `(radius, is_roots)`.
+pub fn jocode_pick(species_idx: u8, target_radius: u8, is_roots: bool, mut rng: Rng) -> str {
+    let tbl: str = species_jocode_table(species_idx)
+    if tbl.is_empty() {
+        return if is_roots { "".clone() } else { JC_DEFAULT.clone() }
+    }
+    let want_r: u8 = if target_radius < 2u8 { 2u8 } else if target_radius > 8u8 { 8u8 } else { target_radius }
+    // Pass 1: count exact-radius matches (and any-radius fallback matches).
+    let exact_cnt: u32 = 0u32
+    let any_cnt: u32 = 0u32
+    let n: u64 = tbl.len()
+    let pos: u64 = 0u64
+    while pos < n {
+        let end: u64 = pos
+        while end < n && tbl.byte(end) != '\n' {
+            end += 1u64
+        }
+        if end > pos {
+            let line_roots: bool = tbl.byte(pos) == '*'
+            if line_roots == is_roots {
+                let p0: u64 = if line_roots { pos + 1u64 } else { pos }
+                let col: u64 = p0
+                let r_val: u32 = 0u32
+                while col < end && tbl.byte(col) >= '0' && tbl.byte(col) <= '9' {
+                    r_val = r_val * 10u32 + (tbl.byte(col) - '0').to_u32()
+                    col += 1u64
+                }
+                if col < end && tbl.byte(col) == ':' && col + 1u64 < end {
+                    any_cnt += 1u32
+                    if r_val == want_r.to_u32() {
+                        exact_cnt += 1u32
+                    }
+                }
+            }
+        }
+        pos = end + 1u64
+    }
+    if any_cnt == 0u32 {
+        return if is_roots { "".clone() } else { JC_DEFAULT.clone() }
+    }
+    let use_exact: bool = exact_cnt > 0u32
+    let pick: u32 = rng_next_u32(mut rng, if use_exact { exact_cnt } else { any_cnt })
+    let seen: u32 = 0u32
+    pos = 0u64
+    while pos < n {
+        let end: u64 = pos
+        while end < n && tbl.byte(end) != '\n' {
+            end += 1u64
+        }
+        if end > pos {
+            let line_roots: bool = tbl.byte(pos) == '*'
+            if line_roots == is_roots {
+                let p0: u64 = if line_roots { pos + 1u64 } else { pos }
+                let col: u64 = p0
+                let r_val: u32 = 0u32
+                while col < end && tbl.byte(col) >= '0' && tbl.byte(col) <= '9' {
+                    r_val = r_val * 10u32 + (tbl.byte(col) - '0').to_u32()
+                    col += 1u64
+                }
+                if col < end && tbl.byte(col) == ':' && col + 1u64 < end {
+                    if !use_exact || r_val == want_r.to_u32() {
+                        if seen == pick {
+                            return tbl[(col + 1u64)..end].clone()
+                        }
+                        seen += 1u32
+                    }
+                }
+            }
+        }
+        pos = end + 1u64
+    }
+    if is_roots { "".clone() } else { JC_DEFAULT.clone() }
+}

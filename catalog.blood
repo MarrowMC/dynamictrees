@@ -1,0 +1,1031 @@
+namespace dynamictrees
+
+// Exact static registries matching upstream Dynamic Trees 1.8.0 (develop/26.1.2,
+// commit e3953cfebcc3c8c4cdbc2393df8d961eb1f0e1d6):
+//   - 11 Families
+//   - 16 LeavesProperties (15 blocks + bare)
+//   - 22 Species (20 saplings, 18 seeds)
+//   - 30 Rooty SoilBlocks (+ 3 substitute soils = 33 SoilProperties)
+//   - 1 Fruit (apple), 1 Pod (cocoa)
+
+/// Number of tree families.
+pub const FAMILY_COUNT: u8 = 11u8
+/// Number of leaves properties (indices `0..=14` are blocks; `15` is `bare`).
+pub const LEAVES_COUNT: u8 = 16u8
+/// Number of registered leaves/wart blocks.
+pub const LEAVES_BLOCK_COUNT: u8 = 15u8
+/// Number of tree species.
+pub const SPECIES_COUNT: u8 = 22u8
+/// Number of registered dynamic sapling blocks.
+pub const SAPLING_COUNT: u8 = 20u8
+/// Number of registered seed items.
+pub const SEED_COUNT: u8 = 18u8
+/// Number of registered `rooty_*` soil blocks.
+pub const SOIL_COUNT: u8 = 30u8
+/// Sentinel for invalid/absent index.
+pub const IDX_NONE: u8 = 255u8
+
+// Family indices (0..10)
+/// Family index: `acacia`.
+pub const FAM_ACACIA: u8 = 0u8
+/// Family index: `birch`.
+pub const FAM_BIRCH: u8 = 1u8
+/// Family index: `cherry`.
+pub const FAM_CHERRY: u8 = 2u8
+/// Family index: `crimson`.
+pub const FAM_CRIMSON: u8 = 3u8
+/// Family index: `dark_oak`.
+pub const FAM_DARK_OAK: u8 = 4u8
+/// Family index: `jungle`.
+pub const FAM_JUNGLE: u8 = 5u8
+/// Family index: `mangrove`.
+pub const FAM_MANGROVE: u8 = 6u8
+/// Family index: `oak`.
+pub const FAM_OAK: u8 = 7u8
+/// Family index: `pale_oak`.
+pub const FAM_PALE_OAK: u8 = 8u8
+/// Family index: `spruce`.
+pub const FAM_SPRUCE: u8 = 9u8
+/// Family index: `warped`.
+pub const FAM_WARPED: u8 = 10u8
+
+// Species indices (0..21, alphabetical, matching `jocodes_data.blood`)
+/// Species index: `acacia`.
+pub const SP_ACACIA: u8 = 0u8
+/// Species index: `apple_oak`.
+pub const SP_APPLE_OAK: u8 = 1u8
+/// Species index: `azalea`.
+pub const SP_AZALEA: u8 = 2u8
+/// Species index: `birch`.
+pub const SP_BIRCH: u8 = 3u8
+/// Species index: `cherry`.
+pub const SP_CHERRY: u8 = 4u8
+/// Species index: `cocoa`.
+pub const SP_COCOA: u8 = 5u8
+/// Species index: `crimson`.
+pub const SP_CRIMSON: u8 = 6u8
+/// Species index: `dark_oak`.
+pub const SP_DARK_OAK: u8 = 7u8
+/// Species index: `jungle`.
+pub const SP_JUNGLE: u8 = 8u8
+/// Species index: `jungle_undergrowth`.
+pub const SP_JUNGLE_UNDERGROWTH: u8 = 9u8
+/// Species index: `mangrove`.
+pub const SP_MANGROVE: u8 = 10u8
+/// Species index: `mega_crimson`.
+pub const SP_MEGA_CRIMSON: u8 = 11u8
+/// Species index: `mega_jungle`.
+pub const SP_MEGA_JUNGLE: u8 = 12u8
+/// Species index: `mega_spruce`.
+pub const SP_MEGA_SPRUCE: u8 = 13u8
+/// Species index: `mega_warped`.
+pub const SP_MEGA_WARPED: u8 = 14u8
+/// Species index: `oak`.
+pub const SP_OAK: u8 = 15u8
+/// Species index: `oak_undergrowth`.
+pub const SP_OAK_UNDERGROWTH: u8 = 16u8
+/// Species index: `pale_oak`.
+pub const SP_PALE_OAK: u8 = 17u8
+/// Species index: `spruce`.
+pub const SP_SPRUCE: u8 = 18u8
+/// Species index: `swamp_oak`.
+pub const SP_SWAMP_OAK: u8 = 19u8
+/// Species index: `tall_birch`.
+pub const SP_TALL_BIRCH: u8 = 20u8
+/// Species index: `warped`.
+pub const SP_WARPED: u8 = 21u8
+
+// LeavesProperties indices (0..14 blocks, 15 bare)
+/// Leaves index: `acacia_leaves`.
+pub const LV_ACACIA: u8 = 0u8
+/// Leaves index: `azalea_leaves`.
+pub const LV_AZALEA: u8 = 1u8
+/// Leaves index: `birch_leaves`.
+pub const LV_BIRCH: u8 = 2u8
+/// Leaves index: `cherry_leaves`.
+pub const LV_CHERRY: u8 = 3u8
+/// Leaves index: `crimson_wart`.
+pub const LV_CRIMSON: u8 = 4u8
+/// Leaves index: `dark_oak_leaves`.
+pub const LV_DARK_OAK: u8 = 5u8
+/// Leaves index: `flowering_azalea_leaves`.
+pub const LV_FLOWERING_AZALEA: u8 = 6u8
+/// Leaves index: `jungle_leaves`.
+pub const LV_JUNGLE: u8 = 7u8
+/// Leaves index: `jungle_undergrowth_leaves`.
+pub const LV_JUNGLE_UNDER: u8 = 8u8
+/// Leaves index: `mangrove_leaves`.
+pub const LV_MANGROVE: u8 = 9u8
+/// Leaves index: `oak_leaves`.
+pub const LV_OAK: u8 = 10u8
+/// Leaves index: `oak_undergrowth_leaves`.
+pub const LV_OAK_UNDER: u8 = 11u8
+/// Leaves index: `pale_oak_leaves`.
+pub const LV_PALE_OAK: u8 = 12u8
+/// Leaves index: `spruce_leaves`.
+pub const LV_SPRUCE: u8 = 13u8
+/// Leaves index: `warped_wart`.
+pub const LV_WARPED: u8 = 14u8
+/// Leaves index: `bare` (no block).
+pub const LV_BARE: u8 = 15u8
+
+// Soil compatibility bitmask (matching upstream SoilHelper)
+/// Soil flag: `dirt_like`.
+pub const SOIL_DIRT: u16 = 1u16 << 0u16
+/// Soil flag: `sand_like`.
+pub const SOIL_SAND: u16 = 1u16 << 1u16
+/// Soil flag: `terracotta_like`.
+pub const SOIL_TERRACOTTA: u16 = 1u16 << 2u16
+/// Soil flag: `nether_like`.
+pub const SOIL_NETHER: u16 = 1u16 << 3u16
+/// Soil flag: `nether_soil_like`.
+pub const SOIL_NETHER_SOIL: u16 = 1u16 << 4u16
+/// Soil flag: `fungus_like`.
+pub const SOIL_FUNGUS: u16 = 1u16 << 5u16
+/// Soil flag: `mud_like`.
+pub const SOIL_MUD: u16 = 1u16 << 6u16
+/// Soil flag: `water_like`.
+pub const SOIL_WATER: u16 = 1u16 << 7u16
+/// Soil flag: `snow_like`.
+pub const SOIL_SNOW: u16 = 1u16 << 8u16
+/// Soil flag: `stone_like`.
+pub const SOIL_STONE: u16 = 1u16 << 9u16
+/// Soil flag: `end_like`.
+pub const SOIL_END: u16 = 1u16 << 10u16
+/// Soil flag: `clay_like`.
+pub const SOIL_CLAY: u16 = 1u16 << 11u16
+/// Soil flag: `gravel_like`.
+pub const SOIL_GRAVEL: u16 = 1u16 << 12u16
+
+// Notable soil indices
+/// Soil index: `rooty_crimson_nylium`.
+pub const SOIL_IDX_CRIMSON_NYLIUM: u8 = 3u8
+/// Soil index: `rooty_dirt`.
+pub const SOIL_IDX_DIRT: u8 = 5u8
+/// Soil index: `rooty_grass_block`.
+pub const SOIL_IDX_GRASS: u8 = 7u8
+/// Soil index: `rooty_mangrove_aerial_roots`.
+pub const SOIL_IDX_AERIAL_ROOTS: u8 = 10u8
+/// Soil index: `rooty_mud`.
+pub const SOIL_IDX_MUD: u8 = 12u8
+/// Soil index: `rooty_mycelium`.
+pub const SOIL_IDX_MYCELIUM: u8 = 13u8
+/// Soil index: `rooty_netherrack`.
+pub const SOIL_IDX_NETHERRACK: u8 = 14u8
+/// Soil index: `rooty_podzol`.
+pub const SOIL_IDX_PODZOL: u8 = 17u8
+/// Soil index: `rooty_rooted_dirt`.
+pub const SOIL_IDX_ROOTED_DIRT: u8 = 20u8
+/// Soil index: `rooty_warped_nylium`.
+pub const SOIL_IDX_WARPED_NYLIUM: u8 = 26u8
+/// Soil index: `rooty_water`.
+pub const SOIL_IDX_WATER: u8 = 27u8
+
+// CellKit IDs (0..7)
+/// CellKit: `deciduous`.
+pub const CK_DECIDUOUS: u8 = 0u8
+/// CellKit: `conifer`.
+pub const CK_CONIFER: u8 = 1u8
+/// CellKit: `acacia`.
+pub const CK_ACACIA: u8 = 2u8
+/// CellKit: `dark_oak`.
+pub const CK_DARK_OAK: u8 = 3u8
+/// CellKit: `bare`.
+pub const CK_BARE: u8 = 4u8
+/// CellKit: `palm`.
+pub const CK_PALM: u8 = 5u8
+/// CellKit: `nether_fungus`.
+pub const CK_NETHER_FUNGUS: u8 = 6u8
+/// CellKit: `azalea`.
+pub const CK_AZALEA: u8 = 7u8
+
+// GrowthLogicKit IDs (0..6)
+/// GrowthLogicKit: default (null/standard).
+pub const GL_DEFAULT: u8 = 0u8
+/// GrowthLogicKit: `azalea`.
+pub const GL_AZALEA: u8 = 1u8
+/// GrowthLogicKit: `conifer`.
+pub const GL_CONIFER: u8 = 2u8
+/// GrowthLogicKit: `dark_oak`.
+pub const GL_DARK_OAK: u8 = 3u8
+/// GrowthLogicKit: `jungle`.
+pub const GL_JUNGLE: u8 = 4u8
+/// GrowthLogicKit: `mangrove_roots`.
+pub const GL_MANGROVE_ROOTS: u8 = 5u8
+/// GrowthLogicKit: `nether_fungus`.
+pub const GL_NETHER_FUNGUS: u8 = 6u8
+
+// Climate zones
+/// Climate: `temperate`.
+pub const CLIM_TEMPERATE: u8 = 0u8
+/// Climate: `cold`.
+pub const CLIM_COLD: u8 = 1u8
+/// Climate: `arid`.
+pub const CLIM_ARID: u8 = 2u8
+/// Climate: `tropical`.
+pub const CLIM_TROPICAL: u8 = 3u8
+
+// GenFeature bitmask
+/// GenFeature: `apple` fruit under leaves.
+pub const GF_FRUIT_APPLE: u32 = 1u32 << 0u32
+/// GenFeature: `cocoa` pod on trunk/branches (`radius >= 4`).
+pub const GF_POD_COCOA: u32 = 1u32 << 1u32
+/// GenFeature: hanging vanilla `vine`.
+pub const GF_VINES: u32 = 1u32 << 2u32
+/// GenFeature: hanging `weeping_vines` under crimson wart caps.
+pub const GF_WEEPING_VINES: u32 = 1u32 << 3u32
+/// GenFeature: hanging `pale_hanging_moss` under pale oak canopies.
+pub const GF_PALE_MOSS: u32 = 1u32 << 4u32
+/// GenFeature: `bee_nest` in eligible biomes.
+pub const GF_BEE_NEST: u32 = 1u32 << 5u32
+/// GenFeature: `shroomlight` inside nether fungus caps.
+pub const GF_SHROOMLIGHT: u32 = 1u32 << 6u32
+/// GenFeature: `conifer_topper` spire on spruce/mega spruce.
+pub const GF_CONIFER_TOPPER: u32 = 1u32 << 7u32
+/// GenFeature: `bottom_flare` thickening lowest trunk blocks.
+pub const GF_BOTTOM_FLARE: u32 = 1u32 << 8u32
+/// GenFeature: `mound` raising soil under thick trunks.
+pub const GF_MOUND: u32 = 1u32 << 9u32
+/// GenFeature: `roots` (`SurfaceRootBlock` buttress roots).
+pub const GF_ROOTS: u32 = 1u32 << 10u32
+/// GenFeature: `root_system` (azalea rooted dirt + hanging roots).
+pub const GF_ROOT_SYSTEM: u32 = 1u32 << 11u32
+/// GenFeature: `podzol` ring around mega spruce.
+pub const GF_PODZOL: u32 = 1u32 << 12u32
+/// GenFeature: `alt_leaves` (35% `flowering_azalea_leaves`).
+pub const GF_ALT_FLOWERING: u32 = 1u32 << 13u32
+/// GenFeature: `clear_volume` clearing foliage above root before generation.
+pub const GF_CLEAR_VOLUME: u32 = 1u32 << 14u32
+/// GenFeature: `leaf_litter` scattered beneath canopy.
+pub const GF_LEAF_LITTER: u32 = 1u32 << 15u32
+/// GenFeature: `mushroom_rot` (brown mushroom when rotting).
+pub const GF_MUSHROOM_ROT_BROWN: u32 = 1u32 << 16u32
+/// GenFeature: `mushroom_rot` (red mushroom when rotting).
+pub const GF_MUSHROOM_ROT_RED: u32 = 1u32 << 17u32
+/// GenFeature: `rot_soil` (convert decayed soil to podzol).
+pub const GF_ROT_SOIL_PODZOL: u32 = 1u32 << 18u32
+/// GenFeature: `undergrowth` shrubs around jungle trees.
+pub const GF_UNDERGROWTH: u32 = 1u32 << 19u32
+/// GenFeature: `creaking_heart` branch in pale oak trunks.
+pub const GF_CREAKING_HEART: u32 = 1u32 << 20u32
+
+/// Static metadata for one Dynamic Trees `Family`.
+@derive(Copy, Eq)
+pub struct FamilySpec {
+    /// Maximum branch radius (`8` or `24`).
+    pub max_radius: u8
+    /// Twig radius (`1` for wood, `3` for nether fungus).
+    pub primary_thickness: u8
+    /// Minimum non-twig branch radius (`2` for wood, `4` for nether fungus).
+    pub secondary_thickness: u8
+    /// Maximum traversal depth (`32`, or `64` for jungle).
+    pub max_signal_depth: u8
+    /// Common species index (`SP_*`).
+    pub common_species: u8
+    /// Common leaves index (`LV_*`).
+    pub common_leaves: u8
+    /// True for crimson/warped (non-flammable, stem sound).
+    pub is_fungus: bool
+    /// True when a `<family>_root` `SurfaceRootBlock` exists.
+    pub has_surface_root: bool
+    /// True for mangrove (`mangrove_roots` + `mossy_mangrove_roots`).
+    pub is_aerial_roots: bool
+    /// Approximate bark RGB for Woodland Staff handle tint.
+    pub bark_rgb: u32
+    /// Approximate ring RGB for rooty soil tint.
+    pub ring_rgb: u32
+    /// Canonical `0xAARRGGBB` map color.
+    pub map_color: u32
+}
+
+/// Static metadata for one `LeavesProperties`.
+@derive(Copy, Eq)
+pub struct LeavesSpec {
+    /// Owning family index (`FAM_*`).
+    pub family: u8
+    /// `CellKit` ID (`CK_*`).
+    pub cell_kit: u8
+    /// Maximum stacked leaves above before smothering (`0` = disabled).
+    pub smother: u8
+    /// Minimum sky/block light required to grow (`0..=15`).
+    pub light_req: u8
+    /// True for `crimson_wart` and `warped_wart` (solid, non-flammable).
+    pub is_wart: bool
+    /// True for scruffy leaves (azalea, mangrove, undergrowth).
+    pub is_scruffy: bool
+    /// True for undergrowth leaves allowed directly on the ground.
+    pub can_grow_on_ground: bool
+    /// Default seed-dropping species index (`IDX_NONE` if none).
+    pub seed_species: u8
+    /// Map color (`0xAARRGGBB`).
+    pub map_color: u32
+}
+
+/// Static metadata for one `Species`.
+@derive(Copy, Eq)
+pub struct SpeciesSpec {
+    /// Family index (`FAM_*`).
+    pub family: u8
+    /// Leaves index (`LV_*`).
+    pub leaves: u8
+    /// Branch tapering added to `sqrt(areaAccum)`.
+    pub tapering: f32
+    /// Base `GrowSignal` energy.
+    pub signal_energy: f32
+    /// Upward probability weight.
+    pub up_prob: i32
+    /// Lowest height above root where side branches may sprout.
+    pub lowest_branch_height: i32
+    /// Base growth rate multiplier.
+    pub growth_rate: f32
+    /// Soil longevity (higher = slower fertility depletion).
+    pub soil_longevity: i32
+    /// Maximum branch radius for this species (`8`, `20`, or `24`).
+    pub max_branch_radius: u8
+    /// `GrowthLogicKit` ID (`GL_*`).
+    pub growth_logic: u8
+    /// Logic kit parameter A (`energy_divisor`, `canopy_height`, or `min_cap_height`).
+    pub logic_param_a: f32
+    /// Logic kit parameter B (`branch_out_chance` or `horizontal_limiter`).
+    pub logic_param_b: f32
+    /// Preferred climate zone (`CLIM_*`).
+    pub climate: u8
+    /// Climate tolerance (`0.0..=1.0`).
+    pub climate_tolerance: f32
+    /// Acceptable planting/growth soil bitmask.
+    pub soil_mask: u16
+    /// Additional worldgen-acceptable soil bitmask.
+    pub wg_soil_mask: u16
+    /// Forced rooty soil index (`IDX_NONE` if using underlying soil).
+    pub force_soil: u8
+    /// Mega species upgrade index (`IDX_NONE` if none).
+    pub mega_species: u8
+    /// Pre-mega species index for 4-seed crafting (`IDX_NONE` if none).
+    pub pre_mega_species: u8
+    /// Seed item index (`0..=17`, or `IDX_NONE`).
+    pub seed_idx: u8
+    /// Sapling block index (`0..=19`, or `IDX_NONE`).
+    pub sapling_idx: u8
+    /// Whether leaves drop seeds voluntarily/on break.
+    pub drop_seeds: bool
+    /// Whether seeds may be planted on water surfaces.
+    pub plantable_on_fluid: bool
+    /// True for nether fungi (crimson/warped/mega_*).
+    pub is_fungus: bool
+    /// `GF_*` feature bitmask.
+    pub features: u32
+}
+
+/// Static metadata for one `rooty_*` `SoilBlock`.
+@derive(Copy, Eq)
+pub struct SoilSpec {
+    /// Soil compatibility bitmask (`SOIL_*`).
+    pub mask: u16
+    /// Base primitive block hardness (before `rootyBlockHardnessMultiplier`).
+    pub base_hardness: f32
+    /// Blast resistance.
+    pub blast_res: f32
+    /// Tool mask (`content.TOOL_*`).
+    pub tool_mask: u16
+    /// Sound preset (`content.BlockSound`).
+    pub sound: content.BlockSound
+    /// Map color (`0xAARRGGBB`).
+    pub map_color: u32
+    /// True for `rooty_water`.
+    pub is_water: bool
+    /// True for `rooty_mangrove_aerial_roots`.
+    pub is_aerial: bool
+    /// True for `rooty_dirt` and `rooty_netherrack`.
+    pub is_spreadable: bool
+}
+
+/// Returns the short path name of family `idx` (`0..=10`).
+pub fn family_name(idx: u8) -> str {
+    match idx {
+        0u8 => "acacia",
+        1u8 => "birch",
+        2u8 => "cherry",
+        3u8 => "crimson",
+        4u8 => "dark_oak",
+        5u8 => "jungle",
+        6u8 => "mangrove",
+        7u8 => "oak",
+        8u8 => "pale_oak",
+        9u8 => "spruce",
+        10u8 => "warped",
+        _ => "oak",
+    }
+}
+
+/// Returns the vanilla primitive log/stem path (without `minecraft:`) for family `idx`.
+pub fn family_log_path(idx: u8) -> str {
+    match idx {
+        0u8 => "acacia_log",
+        1u8 => "birch_log",
+        2u8 => "cherry_log",
+        3u8 => "crimson_stem",
+        4u8 => "dark_oak_log",
+        5u8 => "jungle_log",
+        6u8 => "mangrove_log",
+        7u8 => "oak_log",
+        8u8 => "pale_oak_log",
+        9u8 => "spruce_log",
+        10u8 => "warped_stem",
+        _ => "oak_log",
+    }
+}
+
+/// Returns the vanilla stripped log/stem path (without `minecraft:`) for family `idx`.
+pub fn family_stripped_log_path(idx: u8) -> str {
+    match idx {
+        0u8 => "stripped_acacia_log",
+        1u8 => "stripped_birch_log",
+        2u8 => "stripped_cherry_log",
+        3u8 => "stripped_crimson_stem",
+        4u8 => "stripped_dark_oak_log",
+        5u8 => "stripped_jungle_log",
+        6u8 => "stripped_mangrove_log",
+        7u8 => "stripped_oak_log",
+        8u8 => "stripped_pale_oak_log",
+        9u8 => "stripped_spruce_log",
+        10u8 => "stripped_warped_stem",
+        _ => "stripped_oak_log",
+    }
+}
+
+/// Returns the `FamilySpec` for `idx` (`0..=10`).
+@budget(max_heap_allocs: 0)
+pub fn family_spec(idx: u8) -> FamilySpec {
+    match idx {
+        0u8 => FamilySpec { max_radius: 8u8, primary_thickness: 1u8, secondary_thickness: 2u8, max_signal_depth: 32u8, common_species: SP_ACACIA, common_leaves: LV_ACACIA, is_fungus: false, has_surface_root: false, is_aerial_roots: false, bark_rgb: 0x676056u32, ring_rgb: 0xA85A32u32, map_color: 0xFFD87F33u32 },
+        1u8 => FamilySpec { max_radius: 8u8, primary_thickness: 1u8, secondary_thickness: 2u8, max_signal_depth: 32u8, common_species: SP_BIRCH, common_leaves: LV_BIRCH, is_fungus: false, has_surface_root: false, is_aerial_roots: false, bark_rgb: 0xD8D7D2u32, ring_rgb: 0xC0AF79u32, map_color: 0xFFF7E9A3u32 },
+        2u8 => FamilySpec { max_radius: 8u8, primary_thickness: 1u8, secondary_thickness: 2u8, max_signal_depth: 32u8, common_species: SP_CHERRY, common_leaves: LV_CHERRY, is_fungus: false, has_surface_root: false, is_aerial_roots: false, bark_rgb: 0x37212Cu32, ring_rgb: 0xE2B2ACu32, map_color: 0xFFD1B1A1u32 },
+        3u8 => FamilySpec { max_radius: 24u8, primary_thickness: 3u8, secondary_thickness: 4u8, max_signal_depth: 32u8, common_species: SP_CRIMSON, common_leaves: LV_CRIMSON, is_fungus: true, has_surface_root: false, is_aerial_roots: false, bark_rgb: 0x5C191Du32, ring_rgb: 0x653046u32, map_color: 0xFF943F61u32 },
+        4u8 => FamilySpec { max_radius: 24u8, primary_thickness: 1u8, secondary_thickness: 2u8, max_signal_depth: 32u8, common_species: SP_DARK_OAK, common_leaves: LV_DARK_OAK, is_fungus: false, has_surface_root: true, is_aerial_roots: false, bark_rgb: 0x3C2E1Au32, ring_rgb: 0x422B14u32, map_color: 0xFF664C33u32 },
+        5u8 => FamilySpec { max_radius: 24u8, primary_thickness: 1u8, secondary_thickness: 2u8, max_signal_depth: 64u8, common_species: SP_JUNGLE, common_leaves: LV_JUNGLE, is_fungus: false, has_surface_root: true, is_aerial_roots: false, bark_rgb: 0x554319u32, ring_rgb: 0xA07350u32, map_color: 0xFF976D4Du32 },
+        6u8 => FamilySpec { max_radius: 8u8, primary_thickness: 1u8, secondary_thickness: 2u8, max_signal_depth: 32u8, common_species: SP_MANGROVE, common_leaves: LV_MANGROVE, is_fungus: false, has_surface_root: false, is_aerial_roots: true, bark_rgb: 0x534229u32, ring_rgb: 0x753630u32, map_color: 0xFF993333u32 },
+        7u8 => FamilySpec { max_radius: 8u8, primary_thickness: 1u8, secondary_thickness: 2u8, max_signal_depth: 32u8, common_species: SP_OAK, common_leaves: LV_OAK, is_fungus: false, has_surface_root: false, is_aerial_roots: false, bark_rgb: 0x6D5532u32, ring_rgb: 0x977949u32, map_color: 0xFF8F7748u32 },
+        8u8 => FamilySpec { max_radius: 24u8, primary_thickness: 1u8, secondary_thickness: 2u8, max_signal_depth: 32u8, common_species: SP_PALE_OAK, common_leaves: LV_PALE_OAK, is_fungus: false, has_surface_root: true, is_aerial_roots: false, bark_rgb: 0x574D4Bu32, ring_rgb: 0xE3D9D6u32, map_color: 0xFFD8D8D8u32 },
+        9u8 => FamilySpec { max_radius: 24u8, primary_thickness: 1u8, secondary_thickness: 2u8, max_signal_depth: 32u8, common_species: SP_SPRUCE, common_leaves: LV_SPRUCE, is_fungus: false, has_surface_root: false, is_aerial_roots: false, bark_rgb: 0x3A2510u32, ring_rgb: 0x725430u32, map_color: 0xFF815631u32 },
+        _ => FamilySpec { max_radius: 24u8, primary_thickness: 3u8, secondary_thickness: 4u8, max_signal_depth: 32u8, common_species: SP_WARPED, common_leaves: LV_WARPED, is_fungus: true, has_surface_root: false, is_aerial_roots: false, bark_rgb: 0x39384Fu32, ring_rgb: 0x2B6863u32, map_color: 0xFF3A8E8Cu32 },
+    }
+}
+
+/// Returns the block path for leaves index `0..=14` (or `"bare"` for `15`).
+pub fn leaves_block_path(idx: u8) -> str {
+    match idx {
+        0u8 => "acacia_leaves",
+        1u8 => "azalea_leaves",
+        2u8 => "birch_leaves",
+        3u8 => "cherry_leaves",
+        4u8 => "crimson_wart",
+        5u8 => "dark_oak_leaves",
+        6u8 => "flowering_azalea_leaves",
+        7u8 => "jungle_leaves",
+        8u8 => "jungle_undergrowth_leaves",
+        9u8 => "mangrove_leaves",
+        10u8 => "oak_leaves",
+        11u8 => "oak_undergrowth_leaves",
+        12u8 => "pale_oak_leaves",
+        13u8 => "spruce_leaves",
+        14u8 => "warped_wart",
+        _ => "bare",
+    }
+}
+
+/// Returns the vanilla primitive leaves/wart block path (without `minecraft:`).
+pub fn leaves_prim_path(idx: u8) -> str {
+    match idx {
+        0u8 => "acacia_leaves",
+        1u8 => "azalea_leaves",
+        2u8 => "birch_leaves",
+        3u8 => "cherry_leaves",
+        4u8 => "nether_wart_block",
+        5u8 => "dark_oak_leaves",
+        6u8 => "flowering_azalea_leaves",
+        7u8 => "jungle_leaves",
+        8u8 => "jungle_leaves",
+        9u8 => "mangrove_leaves",
+        10u8 => "oak_leaves",
+        11u8 => "oak_leaves",
+        12u8 => "pale_oak_leaves",
+        13u8 => "spruce_leaves",
+        14u8 => "warped_wart_block",
+        _ => "air",
+    }
+}
+
+/// Returns the `LeavesSpec` for `idx` (`0..=15`).
+@budget(max_heap_allocs: 0)
+pub fn leaves_spec(idx: u8) -> LeavesSpec {
+    match idx {
+        0u8 => LeavesSpec { family: FAM_ACACIA, cell_kit: CK_ACACIA, smother: 2u8, light_req: 13u8, is_wart: false, is_scruffy: false, can_grow_on_ground: false, seed_species: SP_ACACIA, map_color: 0xFF007C00u32 },
+        1u8 => LeavesSpec { family: FAM_OAK, cell_kit: CK_AZALEA, smother: 4u8, light_req: 13u8, is_wart: false, is_scruffy: true, can_grow_on_ground: false, seed_species: SP_AZALEA, map_color: 0xFF007C00u32 },
+        2u8 => LeavesSpec { family: FAM_BIRCH, cell_kit: CK_DECIDUOUS, smother: 4u8, light_req: 13u8, is_wart: false, is_scruffy: false, can_grow_on_ground: false, seed_species: SP_BIRCH, map_color: 0xFF007C00u32 },
+        3u8 => LeavesSpec { family: FAM_CHERRY, cell_kit: CK_DECIDUOUS, smother: 5u8, light_req: 14u8, is_wart: false, is_scruffy: false, can_grow_on_ground: false, seed_species: SP_CHERRY, map_color: 0xFFF27FA5u32 },
+        4u8 => LeavesSpec { family: FAM_CRIMSON, cell_kit: CK_NETHER_FUNGUS, smother: 7u8, light_req: 0u8, is_wart: true, is_scruffy: false, can_grow_on_ground: false, seed_species: SP_CRIMSON, map_color: 0xFF993333u32 },
+        5u8 => LeavesSpec { family: FAM_DARK_OAK, cell_kit: CK_DARK_OAK, smother: 3u8, light_req: 13u8, is_wart: false, is_scruffy: false, can_grow_on_ground: false, seed_species: SP_DARK_OAK, map_color: 0xFF007C00u32 },
+        6u8 => LeavesSpec { family: FAM_OAK, cell_kit: CK_AZALEA, smother: 4u8, light_req: 13u8, is_wart: false, is_scruffy: true, can_grow_on_ground: false, seed_species: SP_AZALEA, map_color: 0xFF007C00u32 },
+        7u8 => LeavesSpec { family: FAM_JUNGLE, cell_kit: CK_DECIDUOUS, smother: 4u8, light_req: 12u8, is_wart: false, is_scruffy: false, can_grow_on_ground: false, seed_species: SP_JUNGLE, map_color: 0xFF007C00u32 },
+        8u8 => LeavesSpec { family: FAM_JUNGLE, cell_kit: CK_ACACIA, smother: 4u8, light_req: 4u8, is_wart: false, is_scruffy: true, can_grow_on_ground: true, seed_species: IDX_NONE, map_color: 0xFF007C00u32 },
+        9u8 => LeavesSpec { family: FAM_MANGROVE, cell_kit: CK_DECIDUOUS, smother: 6u8, light_req: 13u8, is_wart: false, is_scruffy: true, can_grow_on_ground: false, seed_species: SP_MANGROVE, map_color: 0xFF007C00u32 },
+        10u8 => LeavesSpec { family: FAM_OAK, cell_kit: CK_DECIDUOUS, smother: 4u8, light_req: 13u8, is_wart: false, is_scruffy: false, can_grow_on_ground: false, seed_species: SP_OAK, map_color: 0xFF007C00u32 },
+        11u8 => LeavesSpec { family: FAM_OAK, cell_kit: CK_ACACIA, smother: 4u8, light_req: 4u8, is_wart: false, is_scruffy: true, can_grow_on_ground: true, seed_species: IDX_NONE, map_color: 0xFF007C00u32 },
+        12u8 => LeavesSpec { family: FAM_PALE_OAK, cell_kit: CK_DARK_OAK, smother: 3u8, light_req: 13u8, is_wart: false, is_scruffy: false, can_grow_on_ground: false, seed_species: SP_PALE_OAK, map_color: 0xFF707070u32 },
+        13u8 => LeavesSpec { family: FAM_SPRUCE, cell_kit: CK_CONIFER, smother: 3u8, light_req: 13u8, is_wart: false, is_scruffy: false, can_grow_on_ground: false, seed_species: SP_SPRUCE, map_color: 0xFF007C00u32 },
+        14u8 => LeavesSpec { family: FAM_WARPED, cell_kit: CK_NETHER_FUNGUS, smother: 7u8, light_req: 0u8, is_wart: true, is_scruffy: false, can_grow_on_ground: false, seed_species: SP_WARPED, map_color: 0xFF14B485u32 },
+        _ => LeavesSpec { family: FAM_OAK, cell_kit: CK_BARE, smother: 0u8, light_req: 0u8, is_wart: false, is_scruffy: false, can_grow_on_ground: false, seed_species: IDX_NONE, map_color: 0xFF000000u32 },
+    }
+}
+
+/// Returns the short path name of species `idx` (`0..=21`).
+pub fn species_name(idx: u8) -> str {
+    match idx {
+        0u8 => "acacia",
+        1u8 => "apple_oak",
+        2u8 => "azalea",
+        3u8 => "birch",
+        4u8 => "cherry",
+        5u8 => "cocoa",
+        6u8 => "crimson",
+        7u8 => "dark_oak",
+        8u8 => "jungle",
+        9u8 => "jungle_undergrowth",
+        10u8 => "mangrove",
+        11u8 => "mega_crimson",
+        12u8 => "mega_jungle",
+        13u8 => "mega_spruce",
+        14u8 => "mega_warped",
+        15u8 => "oak",
+        16u8 => "oak_undergrowth",
+        17u8 => "pale_oak",
+        18u8 => "spruce",
+        19u8 => "swamp_oak",
+        20u8 => "tall_birch",
+        21u8 => "warped",
+        _ => "oak",
+    }
+}
+
+/// Resolves `"oak"` or `"dynamictrees:oak"` to a species index (`0..=21`), or `IDX_NONE`.
+pub fn species_from_id(id: str) -> u8 {
+    let name: str = if id.starts_with("dynamictrees:") {
+        id[13u64..id.len()].clone()
+    } else if id.starts_with("minecraft:") {
+        id[10u64..id.len()].clone()
+    } else {
+        id.clone()
+    }
+    let i: u8 = 0u8
+    while i < SPECIES_COUNT {
+        if species_name(i) == name {
+            return i
+        }
+        i += 1u8
+    }
+    IDX_NONE
+}
+
+/// Returns the `SpeciesSpec` for `idx` (`0..=21`).
+@budget(max_heap_allocs: 0)
+pub fn species_spec(idx: u8) -> SpeciesSpec {
+    let nf_soil: u16 = SOIL_NETHER_SOIL | SOIL_FUNGUS | SOIL_DIRT
+    match idx {
+        // 0: acacia
+        0u8 => SpeciesSpec { family: FAM_ACACIA, leaves: LV_ACACIA, tapering: 0.15f32, signal_energy: 12.0f32, up_prob: 0i32, lowest_branch_height: 3i32, growth_rate: 0.7f32, soil_longevity: 8i32, max_branch_radius: 8u8, growth_logic: GL_DEFAULT, logic_param_a: 0.0f32, logic_param_b: 0.0f32, climate: CLIM_ARID, climate_tolerance: 0.7f32, soil_mask: SOIL_DIRT, wg_soil_mask: 0u16, force_soil: IDX_NONE, mega_species: IDX_NONE, pre_mega_species: IDX_NONE, seed_idx: 0u8, sapling_idx: 0u8, drop_seeds: true, plantable_on_fluid: false, is_fungus: false, features: 0u32 },
+        // 1: apple_oak
+        1u8 => SpeciesSpec { family: FAM_OAK, leaves: LV_OAK, tapering: 0.4f32, signal_energy: 10.0f32, up_prob: 1i32, lowest_branch_height: 4i32, growth_rate: 0.7f32, soil_longevity: 8i32, max_branch_radius: 8u8, growth_logic: GL_DEFAULT, logic_param_a: 0.0f32, logic_param_b: 0.0f32, climate: CLIM_TEMPERATE, climate_tolerance: 0.4f32, soil_mask: SOIL_DIRT, wg_soil_mask: 0u16, force_soil: IDX_NONE, mega_species: IDX_NONE, pre_mega_species: IDX_NONE, seed_idx: 1u8, sapling_idx: 1u8, drop_seeds: true, plantable_on_fluid: false, is_fungus: false, features: GF_FRUIT_APPLE },
+        // 2: azalea
+        2u8 => SpeciesSpec { family: FAM_OAK, leaves: LV_AZALEA, tapering: 0.0f32, signal_energy: 8.0f32, up_prob: 2i32, lowest_branch_height: 0i32, growth_rate: 0.7f32, soil_longevity: 2i32, max_branch_radius: 8u8, growth_logic: GL_AZALEA, logic_param_a: 0.0f32, logic_param_b: 0.0f32, climate: CLIM_TEMPERATE, climate_tolerance: 0.4f32, soil_mask: SOIL_DIRT, wg_soil_mask: SOIL_SAND | SOIL_SNOW | SOIL_TERRACOTTA, force_soil: SOIL_IDX_ROOTED_DIRT, mega_species: IDX_NONE, pre_mega_species: IDX_NONE, seed_idx: 2u8, sapling_idx: 2u8, drop_seeds: true, plantable_on_fluid: false, is_fungus: false, features: GF_ROT_SOIL_PODZOL | GF_ALT_FLOWERING | GF_MUSHROOM_ROT_BROWN | GF_ROOT_SYSTEM },
+        // 3: birch
+        3u8 => SpeciesSpec { family: FAM_BIRCH, leaves: LV_BIRCH, tapering: 0.1f32, signal_energy: 14.0f32, up_prob: 4i32, lowest_branch_height: 4i32, growth_rate: 1.25f32, soil_longevity: 8i32, max_branch_radius: 8u8, growth_logic: GL_DEFAULT, logic_param_a: 0.0f32, logic_param_b: 0.0f32, climate: CLIM_TEMPERATE, climate_tolerance: 0.5f32, soil_mask: SOIL_DIRT, wg_soil_mask: 0u16, force_soil: IDX_NONE, mega_species: IDX_NONE, pre_mega_species: IDX_NONE, seed_idx: 3u8, sapling_idx: 3u8, drop_seeds: true, plantable_on_fluid: false, is_fungus: false, features: GF_MUSHROOM_ROT_BROWN | GF_ROT_SOIL_PODZOL | GF_BEE_NEST | GF_LEAF_LITTER },
+        // 4: cherry
+        4u8 => SpeciesSpec { family: FAM_CHERRY, leaves: LV_CHERRY, tapering: 0.3f32, signal_energy: 12.0f32, up_prob: 1i32, lowest_branch_height: 4i32, growth_rate: 0.8f32, soil_longevity: 8i32, max_branch_radius: 8u8, growth_logic: GL_DEFAULT, logic_param_a: 0.0f32, logic_param_b: 0.0f32, climate: CLIM_TEMPERATE, climate_tolerance: 0.4f32, soil_mask: SOIL_DIRT, wg_soil_mask: SOIL_SNOW, force_soil: IDX_NONE, mega_species: IDX_NONE, pre_mega_species: IDX_NONE, seed_idx: 4u8, sapling_idx: 4u8, drop_seeds: true, plantable_on_fluid: false, is_fungus: false, features: GF_BEE_NEST },
+        // 5: cocoa
+        5u8 => SpeciesSpec { family: FAM_JUNGLE, leaves: LV_JUNGLE, tapering: 0.2f32, signal_energy: 10.0f32, up_prob: 1i32, lowest_branch_height: 3i32, growth_rate: 1.5f32, soil_longevity: 3i32, max_branch_radius: 8u8, growth_logic: GL_DEFAULT, logic_param_a: 0.0f32, logic_param_b: 0.0f32, climate: CLIM_TROPICAL, climate_tolerance: 0.1f32, soil_mask: SOIL_DIRT, wg_soil_mask: 0u16, force_soil: IDX_NONE, mega_species: IDX_NONE, pre_mega_species: IDX_NONE, seed_idx: 5u8, sapling_idx: 5u8, drop_seeds: false, plantable_on_fluid: false, is_fungus: false, features: GF_POD_COCOA },
+        // 6: crimson
+        6u8 => SpeciesSpec { family: FAM_CRIMSON, leaves: LV_CRIMSON, tapering: 0.0f32, signal_energy: 18.0f32, up_prob: 6i32, lowest_branch_height: 3i32, growth_rate: 1.0f32, soil_longevity: 3i32, max_branch_radius: 8u8, growth_logic: GL_NETHER_FUNGUS, logic_param_a: 3.0f32, logic_param_b: 0.0f32, climate: CLIM_ARID, climate_tolerance: 0.3f32, soil_mask: nf_soil, wg_soil_mask: 0u16, force_soil: IDX_NONE, mega_species: SP_MEGA_CRIMSON, pre_mega_species: IDX_NONE, seed_idx: 6u8, sapling_idx: 6u8, drop_seeds: true, plantable_on_fluid: false, is_fungus: true, features: GF_CLEAR_VOLUME | GF_SHROOMLIGHT | GF_BOTTOM_FLARE | GF_WEEPING_VINES },
+        // 7: dark_oak
+        7u8 => SpeciesSpec { family: FAM_DARK_OAK, leaves: LV_DARK_OAK, tapering: 0.3f32, signal_energy: 18.0f32, up_prob: 4i32, lowest_branch_height: 6i32, growth_rate: 0.8f32, soil_longevity: 14i32, max_branch_radius: 24u8, growth_logic: GL_DARK_OAK, logic_param_a: 0.0f32, logic_param_b: 0.0f32, climate: CLIM_TEMPERATE, climate_tolerance: 0.6f32, soil_mask: SOIL_DIRT, wg_soil_mask: 0u16, force_soil: IDX_NONE, mega_species: IDX_NONE, pre_mega_species: IDX_NONE, seed_idx: 7u8, sapling_idx: 7u8, drop_seeds: true, plantable_on_fluid: false, is_fungus: false, features: GF_CLEAR_VOLUME | GF_ROT_SOIL_PODZOL | GF_MUSHROOM_ROT_RED | GF_BOTTOM_FLARE | GF_MOUND | GF_ROOTS | GF_LEAF_LITTER },
+        // 8: jungle
+        8u8 => SpeciesSpec { family: FAM_JUNGLE, leaves: LV_JUNGLE, tapering: 0.2f32, signal_energy: 24.0f32, up_prob: 3i32, lowest_branch_height: 2i32, growth_rate: 1.0f32, soil_longevity: 8i32, max_branch_radius: 8u8, growth_logic: GL_JUNGLE, logic_param_a: 14.0f32, logic_param_b: 5.0f32, climate: CLIM_TROPICAL, climate_tolerance: 0.3f32, soil_mask: SOIL_DIRT, wg_soil_mask: 0u16, force_soil: IDX_NONE, mega_species: SP_MEGA_JUNGLE, pre_mega_species: IDX_NONE, seed_idx: 8u8, sapling_idx: 8u8, drop_seeds: true, plantable_on_fluid: false, is_fungus: false, features: GF_VINES | GF_UNDERGROWTH },
+        // 9: jungle_undergrowth
+        9u8 => SpeciesSpec { family: FAM_JUNGLE, leaves: LV_JUNGLE_UNDER, tapering: 0.3f32, signal_energy: 1.2f32, up_prob: 0i32, lowest_branch_height: 0i32, growth_rate: 1.0f32, soil_longevity: 1i32, max_branch_radius: 8u8, growth_logic: GL_DEFAULT, logic_param_a: 0.0f32, logic_param_b: 0.0f32, climate: CLIM_TROPICAL, climate_tolerance: 0.5f32, soil_mask: SOIL_DIRT, wg_soil_mask: 0u16, force_soil: IDX_NONE, mega_species: IDX_NONE, pre_mega_species: IDX_NONE, seed_idx: IDX_NONE, sapling_idx: IDX_NONE, drop_seeds: false, plantable_on_fluid: false, is_fungus: false, features: 0u32 },
+        // 10: mangrove
+        10u8 => SpeciesSpec { family: FAM_MANGROVE, leaves: LV_MANGROVE, tapering: 0.25f32, signal_energy: 20.0f32, up_prob: 8i32, lowest_branch_height: 2i32, growth_rate: 0.6f32, soil_longevity: 8i32, max_branch_radius: 8u8, growth_logic: GL_DEFAULT, logic_param_a: 0.0f32, logic_param_b: 0.0f32, climate: CLIM_TROPICAL, climate_tolerance: 0.2f32, soil_mask: SOIL_DIRT | SOIL_MUD | SOIL_WATER, wg_soil_mask: 0u16, force_soil: IDX_NONE, mega_species: IDX_NONE, pre_mega_species: IDX_NONE, seed_idx: 9u8, sapling_idx: 9u8, drop_seeds: true, plantable_on_fluid: true, is_fungus: false, features: GF_VINES | GF_BEE_NEST },
+        // 11: mega_crimson
+        11u8 => SpeciesSpec { family: FAM_CRIMSON, leaves: LV_CRIMSON, tapering: 0.0f32, signal_energy: 30.0f32, up_prob: 8i32, lowest_branch_height: 10i32, growth_rate: 0.9f32, soil_longevity: 8i32, max_branch_radius: 20u8, growth_logic: GL_NETHER_FUNGUS, logic_param_a: 6.0f32, logic_param_b: 0.0f32, climate: CLIM_ARID, climate_tolerance: 0.3f32, soil_mask: nf_soil, wg_soil_mask: 0u16, force_soil: IDX_NONE, mega_species: IDX_NONE, pre_mega_species: SP_CRIMSON, seed_idx: 10u8, sapling_idx: 10u8, drop_seeds: true, plantable_on_fluid: false, is_fungus: true, features: GF_MOUND | GF_CLEAR_VOLUME | GF_SHROOMLIGHT | GF_BOTTOM_FLARE | GF_WEEPING_VINES },
+        // 12: mega_jungle
+        12u8 => SpeciesSpec { family: FAM_JUNGLE, leaves: LV_JUNGLE, tapering: 0.17f32, signal_energy: 35.0f32, up_prob: 10i32, lowest_branch_height: 8i32, growth_rate: 1.2f32, soil_longevity: 12i32, max_branch_radius: 24u8, growth_logic: GL_JUNGLE, logic_param_a: 25.0f32, logic_param_b: 3.0f32, climate: CLIM_TROPICAL, climate_tolerance: 0.3f32, soil_mask: SOIL_DIRT, wg_soil_mask: 0u16, force_soil: IDX_NONE, mega_species: IDX_NONE, pre_mega_species: SP_JUNGLE, seed_idx: 11u8, sapling_idx: 11u8, drop_seeds: true, plantable_on_fluid: false, is_fungus: false, features: GF_VINES | GF_MOUND | GF_ROOTS | GF_CLEAR_VOLUME | GF_BOTTOM_FLARE },
+        // 13: mega_spruce
+        13u8 => SpeciesSpec { family: FAM_SPRUCE, leaves: LV_SPRUCE, tapering: 0.25f32, signal_energy: 24.0f32, up_prob: 7i32, lowest_branch_height: 5i32, growth_rate: 0.9f32, soil_longevity: 16i32, max_branch_radius: 24u8, growth_logic: GL_CONIFER, logic_param_a: 5.0f32, logic_param_b: 16.0f32, climate: CLIM_COLD, climate_tolerance: 0.5f32, soil_mask: SOIL_DIRT, wg_soil_mask: SOIL_SNOW, force_soil: IDX_NONE, mega_species: IDX_NONE, pre_mega_species: SP_SPRUCE, seed_idx: 12u8, sapling_idx: 12u8, drop_seeds: true, plantable_on_fluid: false, is_fungus: false, features: GF_CONIFER_TOPPER | GF_MOUND | GF_CLEAR_VOLUME | GF_PODZOL },
+        // 14: mega_warped
+        14u8 => SpeciesSpec { family: FAM_WARPED, leaves: LV_WARPED, tapering: 0.0f32, signal_energy: 30.0f32, up_prob: 8i32, lowest_branch_height: 10i32, growth_rate: 0.9f32, soil_longevity: 8i32, max_branch_radius: 20u8, growth_logic: GL_NETHER_FUNGUS, logic_param_a: 6.0f32, logic_param_b: 0.0f32, climate: CLIM_ARID, climate_tolerance: 0.3f32, soil_mask: nf_soil, wg_soil_mask: 0u16, force_soil: IDX_NONE, mega_species: IDX_NONE, pre_mega_species: SP_WARPED, seed_idx: 13u8, sapling_idx: 13u8, drop_seeds: true, plantable_on_fluid: false, is_fungus: true, features: GF_MOUND | GF_CLEAR_VOLUME | GF_SHROOMLIGHT | GF_BOTTOM_FLARE },
+        // 15: oak
+        15u8 => SpeciesSpec { family: FAM_OAK, leaves: LV_OAK, tapering: 0.3f32, signal_energy: 12.0f32, up_prob: 2i32, lowest_branch_height: 3i32, growth_rate: 0.8f32, soil_longevity: 8i32, max_branch_radius: 8u8, growth_logic: GL_DEFAULT, logic_param_a: 0.0f32, logic_param_b: 0.0f32, climate: CLIM_TEMPERATE, climate_tolerance: 0.5f32, soil_mask: SOIL_DIRT, wg_soil_mask: 0u16, force_soil: IDX_NONE, mega_species: IDX_NONE, pre_mega_species: IDX_NONE, seed_idx: 14u8, sapling_idx: 14u8, drop_seeds: true, plantable_on_fluid: false, is_fungus: false, features: GF_ROT_SOIL_PODZOL | GF_MUSHROOM_ROT_BROWN | GF_BEE_NEST | GF_LEAF_LITTER },
+        // 16: oak_undergrowth
+        16u8 => SpeciesSpec { family: FAM_OAK, leaves: LV_OAK_UNDER, tapering: 0.3f32, signal_energy: 1.2f32, up_prob: 0i32, lowest_branch_height: 0i32, growth_rate: 1.0f32, soil_longevity: 1i32, max_branch_radius: 8u8, growth_logic: GL_DEFAULT, logic_param_a: 0.0f32, logic_param_b: 0.0f32, climate: CLIM_TROPICAL, climate_tolerance: 0.5f32, soil_mask: SOIL_DIRT, wg_soil_mask: 0u16, force_soil: IDX_NONE, mega_species: IDX_NONE, pre_mega_species: IDX_NONE, seed_idx: IDX_NONE, sapling_idx: IDX_NONE, drop_seeds: false, plantable_on_fluid: false, is_fungus: false, features: 0u32 },
+        // 17: pale_oak
+        17u8 => SpeciesSpec { family: FAM_PALE_OAK, leaves: LV_PALE_OAK, tapering: 0.3f32, signal_energy: 18.0f32, up_prob: 4i32, lowest_branch_height: 6i32, growth_rate: 0.8f32, soil_longevity: 14i32, max_branch_radius: 24u8, growth_logic: GL_DARK_OAK, logic_param_a: 0.0f32, logic_param_b: 0.0f32, climate: CLIM_TEMPERATE, climate_tolerance: 0.6f32, soil_mask: SOIL_DIRT, wg_soil_mask: 0u16, force_soil: IDX_NONE, mega_species: IDX_NONE, pre_mega_species: IDX_NONE, seed_idx: 15u8, sapling_idx: 15u8, drop_seeds: true, plantable_on_fluid: false, is_fungus: false, features: GF_CLEAR_VOLUME | GF_BOTTOM_FLARE | GF_MOUND | GF_ROOTS | GF_LEAF_LITTER | GF_PALE_MOSS | GF_CREAKING_HEART },
+        // 18: spruce
+        18u8 => SpeciesSpec { family: FAM_SPRUCE, leaves: LV_SPRUCE, tapering: 0.25f32, signal_energy: 16.0f32, up_prob: 3i32, lowest_branch_height: 3i32, growth_rate: 0.9f32, soil_longevity: 8i32, max_branch_radius: 8u8, growth_logic: GL_CONIFER, logic_param_a: 3.0f32, logic_param_b: 16.0f32, climate: CLIM_COLD, climate_tolerance: 0.5f32, soil_mask: SOIL_DIRT, wg_soil_mask: SOIL_SNOW, force_soil: IDX_NONE, mega_species: SP_MEGA_SPRUCE, pre_mega_species: IDX_NONE, seed_idx: 16u8, sapling_idx: 16u8, drop_seeds: true, plantable_on_fluid: false, is_fungus: false, features: GF_CONIFER_TOPPER },
+        // 19: swamp_oak (shares oak_seed = 14)
+        19u8 => SpeciesSpec { family: FAM_OAK, leaves: LV_OAK, tapering: 0.3f32, signal_energy: 12.0f32, up_prob: 2i32, lowest_branch_height: 3i32, growth_rate: 0.8f32, soil_longevity: 8i32, max_branch_radius: 8u8, growth_logic: GL_DEFAULT, logic_param_a: 0.0f32, logic_param_b: 0.0f32, climate: CLIM_TEMPERATE, climate_tolerance: 0.4f32, soil_mask: SOIL_DIRT | SOIL_WATER, wg_soil_mask: 0u16, force_soil: IDX_NONE, mega_species: IDX_NONE, pre_mega_species: IDX_NONE, seed_idx: 14u8, sapling_idx: 17u8, drop_seeds: true, plantable_on_fluid: true, is_fungus: false, features: GF_VINES | GF_ROT_SOIL_PODZOL | GF_MUSHROOM_ROT_BROWN },
+        // 20: tall_birch (shares birch_seed = 3)
+        20u8 => SpeciesSpec { family: FAM_BIRCH, leaves: LV_BIRCH, tapering: 0.05f32, signal_energy: 24.0f32, up_prob: 7i32, lowest_branch_height: 7i32, growth_rate: 1.3f32, soil_longevity: 12i32, max_branch_radius: 8u8, growth_logic: GL_DEFAULT, logic_param_a: 0.0f32, logic_param_b: 0.0f32, climate: CLIM_TEMPERATE, climate_tolerance: 0.5f32, soil_mask: SOIL_DIRT, wg_soil_mask: 0u16, force_soil: IDX_NONE, mega_species: IDX_NONE, pre_mega_species: IDX_NONE, seed_idx: 3u8, sapling_idx: 18u8, drop_seeds: true, plantable_on_fluid: false, is_fungus: false, features: GF_MUSHROOM_ROT_BROWN | GF_ROT_SOIL_PODZOL | GF_BEE_NEST | GF_LEAF_LITTER },
+        // 21: warped
+        _ => SpeciesSpec { family: FAM_WARPED, leaves: LV_WARPED, tapering: 0.0f32, signal_energy: 18.0f32, up_prob: 4i32, lowest_branch_height: 3i32, growth_rate: 1.0f32, soil_longevity: 3i32, max_branch_radius: 8u8, growth_logic: GL_NETHER_FUNGUS, logic_param_a: 3.0f32, logic_param_b: 0.0f32, climate: CLIM_ARID, climate_tolerance: 0.3f32, soil_mask: nf_soil, wg_soil_mask: 0u16, force_soil: IDX_NONE, mega_species: SP_MEGA_WARPED, pre_mega_species: IDX_NONE, seed_idx: 17u8, sapling_idx: 19u8, drop_seeds: true, plantable_on_fluid: false, is_fungus: true, features: GF_CLEAR_VOLUME | GF_SHROOMLIGHT | GF_BOTTOM_FLARE },
+    }
+}
+
+/// Maps seed index `0..=17` to its canonical species index (`SP_*`).
+@budget(max_heap_allocs: 0)
+pub fn seed_species(seed_idx: u8) -> u8 {
+    match seed_idx {
+        0u8 => SP_ACACIA,
+        1u8 => SP_APPLE_OAK,
+        2u8 => SP_AZALEA,
+        3u8 => SP_BIRCH,
+        4u8 => SP_CHERRY,
+        5u8 => SP_COCOA,
+        6u8 => SP_CRIMSON,
+        7u8 => SP_DARK_OAK,
+        8u8 => SP_JUNGLE,
+        9u8 => SP_MANGROVE,
+        10u8 => SP_MEGA_CRIMSON,
+        11u8 => SP_MEGA_JUNGLE,
+        12u8 => SP_MEGA_SPRUCE,
+        13u8 => SP_MEGA_WARPED,
+        14u8 => SP_OAK,
+        15u8 => SP_PALE_OAK,
+        16u8 => SP_SPRUCE,
+        17u8 => SP_WARPED,
+        _ => IDX_NONE,
+    }
+}
+
+/// Returns the item path (`"<species>_seed"`) for seed index `0..=17`.
+pub fn seed_item_path(seed_idx: u8) -> str {
+    match seed_idx {
+        0u8 => "acacia_seed",
+        1u8 => "apple_oak_seed",
+        2u8 => "azalea_seed",
+        3u8 => "birch_seed",
+        4u8 => "cherry_seed",
+        5u8 => "cocoa_seed",
+        6u8 => "crimson_seed",
+        7u8 => "dark_oak_seed",
+        8u8 => "jungle_seed",
+        9u8 => "mangrove_seed",
+        10u8 => "mega_crimson_seed",
+        11u8 => "mega_jungle_seed",
+        12u8 => "mega_spruce_seed",
+        13u8 => "mega_warped_seed",
+        14u8 => "oak_seed",
+        15u8 => "pale_oak_seed",
+        16u8 => "spruce_seed",
+        _ => "warped_seed",
+    }
+}
+
+/// Resolves an item `xxh64` hash to a seed index (`0..=17`), or `IDX_NONE`.
+pub fn seed_from_item_hash(h: u64) -> u8 {
+    let i: u8 = 0u8
+    while i < SEED_COUNT {
+        if dt_hash(seed_item_path(i)) == h {
+            return i
+        }
+        i += 1u8
+    }
+    IDX_NONE
+}
+
+/// Maps sapling index `0..=19` to its species index (`SP_*`).
+@budget(max_heap_allocs: 0)
+pub fn sapling_species(sap_idx: u8) -> u8 {
+    match sap_idx {
+        0u8 => SP_ACACIA,
+        1u8 => SP_APPLE_OAK,
+        2u8 => SP_AZALEA,
+        3u8 => SP_BIRCH,
+        4u8 => SP_CHERRY,
+        5u8 => SP_COCOA,
+        6u8 => SP_CRIMSON,
+        7u8 => SP_DARK_OAK,
+        8u8 => SP_JUNGLE,
+        9u8 => SP_MANGROVE,
+        10u8 => SP_MEGA_CRIMSON,
+        11u8 => SP_MEGA_JUNGLE,
+        12u8 => SP_MEGA_SPRUCE,
+        13u8 => SP_MEGA_WARPED,
+        14u8 => SP_OAK,
+        15u8 => SP_PALE_OAK,
+        16u8 => SP_SPRUCE,
+        17u8 => SP_SWAMP_OAK,
+        18u8 => SP_TALL_BIRCH,
+        19u8 => SP_WARPED,
+        _ => IDX_NONE,
+    }
+}
+
+/// Returns the block path (`"<species>_sapling"`) for sapling index `0..=19`.
+pub fn sapling_block_path(sap_idx: u8) -> str {
+    let sp: u8 = sapling_species(sap_idx)
+    "${species_name(sp)}_sapling"
+}
+
+/// Comma-separated enum values for `potted_sapling`'s `species` property (20 values).
+pub const POTTED_SPECIES_CSV: str = "acacia,apple_oak,azalea,birch,cherry,cocoa,crimson,dark_oak,jungle,mangrove,mega_crimson,mega_jungle,mega_spruce,mega_warped,oak,pale_oak,spruce,swamp_oak,tall_birch,warped"
+
+/// Returns the `rooty_*` block path for soil index `0..=29`.
+pub fn soil_block_path(idx: u8) -> str {
+    match idx {
+        0u8 => "rooty_brown_terracotta",
+        1u8 => "rooty_clay",
+        2u8 => "rooty_coarse_dirt",
+        3u8 => "rooty_crimson_nylium",
+        4u8 => "rooty_deepslate",
+        5u8 => "rooty_dirt",
+        6u8 => "rooty_end_stone",
+        7u8 => "rooty_grass_block",
+        8u8 => "rooty_gravel",
+        9u8 => "rooty_light_gray_terracotta",
+        10u8 => "rooty_mangrove_aerial_roots",
+        11u8 => "rooty_moss_block",
+        12u8 => "rooty_mud",
+        13u8 => "rooty_mycelium",
+        14u8 => "rooty_netherrack",
+        15u8 => "rooty_orange_terracotta",
+        16u8 => "rooty_pale_moss_block",
+        17u8 => "rooty_podzol",
+        18u8 => "rooty_red_sand",
+        19u8 => "rooty_red_terracotta",
+        20u8 => "rooty_rooted_dirt",
+        21u8 => "rooty_sand",
+        22u8 => "rooty_soul_sand",
+        23u8 => "rooty_soul_soil",
+        24u8 => "rooty_stone",
+        25u8 => "rooty_terracotta",
+        26u8 => "rooty_warped_nylium",
+        27u8 => "rooty_water",
+        28u8 => "rooty_white_terracotta",
+        _ => "rooty_yellow_terracotta",
+    }
+}
+
+/// Returns the vanilla primitive soil block path (without `minecraft:`) for soil index `0..=29`.
+pub fn soil_prim_path(idx: u8) -> str {
+    match idx {
+        0u8 => "brown_terracotta",
+        1u8 => "clay",
+        2u8 => "coarse_dirt",
+        3u8 => "crimson_nylium",
+        4u8 => "deepslate",
+        5u8 => "dirt",
+        6u8 => "end_stone",
+        7u8 => "grass_block",
+        8u8 => "gravel",
+        9u8 => "light_gray_terracotta",
+        10u8 => "mangrove_log",
+        11u8 => "moss_block",
+        12u8 => "mud",
+        13u8 => "mycelium",
+        14u8 => "netherrack",
+        15u8 => "orange_terracotta",
+        16u8 => "pale_moss_block",
+        17u8 => "podzol",
+        18u8 => "red_sand",
+        19u8 => "red_terracotta",
+        20u8 => "rooted_dirt",
+        21u8 => "sand",
+        22u8 => "soul_sand",
+        23u8 => "soul_soil",
+        24u8 => "stone",
+        25u8 => "terracotta",
+        26u8 => "warped_nylium",
+        27u8 => "water",
+        28u8 => "white_terracotta",
+        _ => "yellow_terracotta",
+    }
+}
+
+/// Returns the `SoilSpec` for soil index `0..=29`.
+@budget(max_heap_allocs: 0)
+pub fn soil_spec(idx: u8) -> SoilSpec {
+    let sh: u16 = content.TOOL_SHOVEL
+    let pk: u16 = content.TOOL_PICKAXE
+    let ho: u16 = content.TOOL_HOE
+    let ax: u16 = content.TOOL_AXE
+    match idx {
+        0u8 => SoilSpec { mask: SOIL_TERRACOTTA, base_hardness: 1.25f32, blast_res: 4.2f32, tool_mask: pk, sound: .Stone, map_color: 0xFF4C3223u32, is_water: false, is_aerial: false, is_spreadable: false },
+        1u8 => SoilSpec { mask: SOIL_CLAY, base_hardness: 0.6f32, blast_res: 0.6f32, tool_mask: sh, sound: .Gravel, map_color: 0xFFA4A8B8u32, is_water: false, is_aerial: false, is_spreadable: false },
+        2u8 => SoilSpec { mask: SOIL_DIRT, base_hardness: 0.5f32, blast_res: 0.5f32, tool_mask: sh, sound: .Gravel, map_color: 0xFF976D4Du32, is_water: false, is_aerial: false, is_spreadable: false },
+        3u8 => SoilSpec { mask: SOIL_FUNGUS | SOIL_NETHER | SOIL_NETHER_SOIL, base_hardness: 0.4f32, blast_res: 0.4f32, tool_mask: pk, sound: .Nylium, map_color: 0xFFBD3031u32, is_water: false, is_aerial: false, is_spreadable: false },
+        4u8 => SoilSpec { mask: SOIL_STONE, base_hardness: 3.0f32, blast_res: 6.0f32, tool_mask: pk, sound: .Deepslate, map_color: 0xFF646464u32, is_water: false, is_aerial: false, is_spreadable: false },
+        5u8 => SoilSpec { mask: SOIL_DIRT, base_hardness: 0.5f32, blast_res: 0.5f32, tool_mask: sh, sound: .Gravel, map_color: 0xFF976D4Du32, is_water: false, is_aerial: false, is_spreadable: true },
+        6u8 => SoilSpec { mask: SOIL_END | SOIL_STONE, base_hardness: 3.0f32, blast_res: 9.0f32, tool_mask: pk, sound: .Stone, map_color: 0xFFF7E9A3u32, is_water: false, is_aerial: false, is_spreadable: false },
+        7u8 => SoilSpec { mask: SOIL_DIRT, base_hardness: 0.6f32, blast_res: 0.6f32, tool_mask: sh, sound: .Grass, map_color: 0xFF7FB238u32, is_water: false, is_aerial: false, is_spreadable: false },
+        8u8 => SoilSpec { mask: SOIL_GRAVEL, base_hardness: 0.6f32, blast_res: 0.6f32, tool_mask: sh, sound: .Gravel, map_color: 0xFF707070u32, is_water: false, is_aerial: false, is_spreadable: false },
+        9u8 => SoilSpec { mask: SOIL_TERRACOTTA, base_hardness: 1.25f32, blast_res: 4.2f32, tool_mask: pk, sound: .Stone, map_color: 0xFF876B62u32, is_water: false, is_aerial: false, is_spreadable: false },
+        10u8 => SoilSpec { mask: 0u16, base_hardness: 2.0f32, blast_res: 2.0f32, tool_mask: ax, sound: .Wood, map_color: 0xFF993333u32, is_water: false, is_aerial: true, is_spreadable: false },
+        11u8 => SoilSpec { mask: SOIL_DIRT, base_hardness: 0.1f32, blast_res: 0.1f32, tool_mask: ho, sound: .Moss, map_color: 0xFF667F33u32, is_water: false, is_aerial: false, is_spreadable: false },
+        12u8 => SoilSpec { mask: SOIL_MUD | SOIL_DIRT, base_hardness: 0.5f32, blast_res: 0.5f32, tool_mask: sh, sound: .Mud, map_color: 0xFF575C5Cu32, is_water: false, is_aerial: false, is_spreadable: false },
+        13u8 => SoilSpec { mask: SOIL_DIRT | SOIL_FUNGUS, base_hardness: 0.6f32, blast_res: 0.6f32, tool_mask: sh, sound: .Grass, map_color: 0xFF7F3FB2u32, is_water: false, is_aerial: false, is_spreadable: false },
+        14u8 => SoilSpec { mask: SOIL_NETHER, base_hardness: 0.4f32, blast_res: 0.4f32, tool_mask: pk, sound: .Netherrack, map_color: 0xFF700200u32, is_water: false, is_aerial: false, is_spreadable: true },
+        15u8 => SoilSpec { mask: SOIL_TERRACOTTA, base_hardness: 1.25f32, blast_res: 4.2f32, tool_mask: pk, sound: .Stone, map_color: 0xFF9F5224u32, is_water: false, is_aerial: false, is_spreadable: false },
+        16u8 => SoilSpec { mask: SOIL_DIRT, base_hardness: 0.1f32, blast_res: 0.1f32, tool_mask: ho, sound: .Moss, map_color: 0xFF999999u32, is_water: false, is_aerial: false, is_spreadable: false },
+        17u8 => SoilSpec { mask: SOIL_DIRT | SOIL_FUNGUS, base_hardness: 0.5f32, blast_res: 0.5f32, tool_mask: sh, sound: .Gravel, map_color: 0xFF815631u32, is_water: false, is_aerial: false, is_spreadable: false },
+        18u8 => SoilSpec { mask: SOIL_SAND, base_hardness: 0.5f32, blast_res: 0.5f32, tool_mask: sh, sound: .Sand, map_color: 0xFFD87F33u32, is_water: false, is_aerial: false, is_spreadable: false },
+        19u8 => SoilSpec { mask: SOIL_TERRACOTTA, base_hardness: 1.25f32, blast_res: 4.2f32, tool_mask: pk, sound: .Stone, map_color: 0xFF8E3C2Eu32, is_water: false, is_aerial: false, is_spreadable: false },
+        20u8 => SoilSpec { mask: SOIL_DIRT, base_hardness: 0.5f32, blast_res: 0.5f32, tool_mask: sh, sound: .RootedDirt, map_color: 0xFF976D4Du32, is_water: false, is_aerial: false, is_spreadable: false },
+        21u8 => SoilSpec { mask: SOIL_SAND, base_hardness: 0.5f32, blast_res: 0.5f32, tool_mask: sh, sound: .Sand, map_color: 0xFFF7E9A3u32, is_water: false, is_aerial: false, is_spreadable: false },
+        22u8 => SoilSpec { mask: SOIL_NETHER, base_hardness: 0.5f32, blast_res: 0.5f32, tool_mask: sh, sound: .SoulSand, map_color: 0xFF664C33u32, is_water: false, is_aerial: false, is_spreadable: false },
+        23u8 => SoilSpec { mask: SOIL_NETHER | SOIL_NETHER_SOIL, base_hardness: 0.5f32, blast_res: 0.5f32, tool_mask: sh, sound: .SoulSoil, map_color: 0xFF664C33u32, is_water: false, is_aerial: false, is_spreadable: false },
+        24u8 => SoilSpec { mask: SOIL_STONE, base_hardness: 1.5f32, blast_res: 6.0f32, tool_mask: pk, sound: .Stone, map_color: 0xFF707070u32, is_water: false, is_aerial: false, is_spreadable: false },
+        25u8 => SoilSpec { mask: SOIL_TERRACOTTA, base_hardness: 1.25f32, blast_res: 4.2f32, tool_mask: pk, sound: .Stone, map_color: 0xFFD87F33u32, is_water: false, is_aerial: false, is_spreadable: false },
+        26u8 => SoilSpec { mask: SOIL_FUNGUS | SOIL_NETHER | SOIL_NETHER_SOIL, base_hardness: 0.4f32, blast_res: 0.4f32, tool_mask: pk, sound: .Nylium, map_color: 0xFF167E86u32, is_water: false, is_aerial: false, is_spreadable: false },
+        27u8 => SoilSpec { mask: SOIL_WATER, base_hardness: 1.0f32, blast_res: 1.0f32, tool_mask: 0u16, sound: .WetGrass, map_color: 0xFF4040FFu32, is_water: true, is_aerial: false, is_spreadable: false },
+        28u8 => SoilSpec { mask: SOIL_TERRACOTTA, base_hardness: 1.25f32, blast_res: 4.2f32, tool_mask: pk, sound: .Stone, map_color: 0xFFD1B1A1u32, is_water: false, is_aerial: false, is_spreadable: false },
+        _ => SoilSpec { mask: SOIL_TERRACOTTA, base_hardness: 1.25f32, blast_res: 4.2f32, tool_mask: pk, sound: .Stone, map_color: 0xFFBA8524u32, is_water: false, is_aerial: false, is_spreadable: false },
+    }
+}
+
+/// Maps a vanilla block ID (without `[props]`) to `(rooty_soil_idx, soil_mask)`,
+/// including the 3 substitute soils (`farmland`, `powder_snow`, `snow_block` -> `rooty_dirt`).
+pub fn vanilla_soil_lookup(base_id: str) -> (u8, u16) {
+    if !base_id.starts_with("minecraft:") {
+        return (IDX_NONE, 0u16)
+    }
+    let p: str = base_id[10u64..base_id.len()].clone()
+    if p == "farmland" { return (SOIL_IDX_DIRT, SOIL_DIRT) }
+    if p == "snow_block" || p == "powder_snow" { return (SOIL_IDX_DIRT, SOIL_SNOW) }
+    if p == "mangrove_log" { return (IDX_NONE, 0u16) }
+    let i: u8 = 0u8
+    while i < SOIL_COUNT {
+        if i != SOIL_IDX_AERIAL_ROOTS && soil_prim_path(i) == p {
+            return (i, soil_spec(i).mask)
+        }
+        i += 1u8
+    }
+    (IDX_NONE, 0u16)
+}
+
+/// Returns `true` if `species_idx` can grow on a soil with `soil_mask` (and `soil_idx` for nether fungi).
+@budget(max_heap_allocs: 0)
+pub fn species_accepts_soil(species_idx: u8, soil_mask: u16, world_gen: bool) -> bool {
+    if species_idx >= SPECIES_COUNT {
+        return false
+    }
+    let sp: SpeciesSpec = species_spec(species_idx)
+    let allowed: u16 = if world_gen { sp.soil_mask | sp.wg_soil_mask } else { sp.soil_mask }
+    (allowed & soil_mask) != 0u16
+}
+
+/// Returns `true` if a nether fungus sapling may transition to a full tree on `soil_idx`.
+@budget(max_heap_allocs: 0)
+pub fn species_can_grow_on_soil_idx(species_idx: u8, soil_idx: u8) -> bool {
+    if species_idx == SP_CRIMSON || species_idx == SP_MEGA_CRIMSON {
+        return soil_idx == SOIL_IDX_CRIMSON_NYLIUM
+    }
+    if species_idx == SP_WARPED || species_idx == SP_MEGA_WARPED {
+        return soil_idx == SOIL_IDX_WARPED_NYLIUM
+    }
+    true
+}
+
+/// Resolves a vanilla sapling/fungus/apple item hash to `(seed_idx, can_replace_on_place)`.
+pub fn vanilla_sapling_to_seed(item_hash: u64) -> (u8, bool) {
+    if item_hash == mc_hash("acacia_sapling") { return (0u8, true) }
+    if item_hash == mc_hash("apple") { return (1u8, false) }
+    if item_hash == mc_hash("azalea") { return (2u8, false) }
+    if item_hash == mc_hash("flowering_azalea") { return (2u8, false) }
+    if item_hash == mc_hash("birch_sapling") { return (3u8, true) }
+    if item_hash == mc_hash("cherry_sapling") { return (4u8, true) }
+    if item_hash == mc_hash("crimson_fungus") { return (6u8, true) }
+    if item_hash == mc_hash("dark_oak_sapling") { return (7u8, true) }
+    if item_hash == mc_hash("jungle_sapling") { return (8u8, true) }
+    if item_hash == mc_hash("mangrove_propagule") { return (9u8, true) }
+    if item_hash == mc_hash("oak_sapling") { return (14u8, true) }
+    if item_hash == mc_hash("pale_oak_sapling") { return (15u8, true) }
+    if item_hash == mc_hash("spruce_sapling") { return (16u8, true) }
+    if item_hash == mc_hash("warped_fungus") { return (17u8, true) }
+    (IDX_NONE, false)
+}
+
+/// Resolves a seed index (`0..=17`) to its reverse-craftable vanilla sapling item hash (`0` if one-way/none).
+pub fn seed_to_vanilla_sapling_hash(seed_idx: u8) -> u64 {
+    match seed_idx {
+        0u8 => mc_hash("acacia_sapling"),
+        2u8 => mc_hash("azalea"),
+        3u8 => mc_hash("birch_sapling"),
+        4u8 => mc_hash("cherry_sapling"),
+        6u8 => mc_hash("crimson_fungus"),
+        7u8 => mc_hash("dark_oak_sapling"),
+        8u8 => mc_hash("jungle_sapling"),
+        9u8 => mc_hash("mangrove_propagule"),
+        14u8 => mc_hash("oak_sapling"),
+        15u8 => mc_hash("pale_oak_sapling"),
+        16u8 => mc_hash("spruce_sapling"),
+        17u8 => mc_hash("warped_fungus"),
+        _ => 0u64,
+    }
+}
+
+/// Applies upstream `common_override` for a planted/worldgen species in `biome_id`.
+pub fn species_biome_override(species_idx: u8, biome_id: str) -> u8 {
+    if species_idx == SP_OAK && biome_id == "minecraft:swamp" {
+        return SP_SWAMP_OAK
+    }
+    if species_idx == SP_BIRCH && biome_id == "minecraft:old_growth_birch_forest" {
+        return SP_TALL_BIRCH
+    }
+    if species_idx == SP_SPRUCE && (biome_id == "minecraft:old_growth_pine_taiga" || biome_id == "minecraft:old_growth_spruce_taiga") {
+        return SP_MEGA_SPRUCE
+    }
+    species_idx
+}
+
+/// Computes biome suitability in `[0.0, 1.0]` for `species_idx` from temperature and precipitation.
+@budget(max_heap_allocs: 0)
+pub fn biome_suitability(species_idx: u8, base_temp: f32, has_precip: bool, scale_cfg: f64) -> f32 {
+    let sp: SpeciesSpec = species_spec(species_idx)
+    let zone: u8 = if base_temp <= 0.3f32 {
+        CLIM_COLD
+    } else if !has_precip && base_temp >= 1.0f32 {
+        CLIM_ARID
+    } else if base_temp >= 0.9f32 && has_precip {
+        CLIM_TROPICAL
+    } else {
+        CLIM_TEMPERATE
+    }
+    let raw: f32 = if zone == sp.climate {
+        1.0f32
+    } else {
+        clamp_f32(0.25f32 + sp.climate_tolerance * 0.75f32, 0.1f32, 0.95f32)
+    }
+    let sc: f32 = clamp_f32(scale_cfg.to_f32(), 0.0f32, 1.0f32)
+    clamp_f32(raw * (1.0f32 - sc) + sc, 0.05f32, 1.0f32)
+}
+
+/// Returns the falling-tree start sound path (under `dynamictrees:`).
+pub fn falling_start_sound_path(species_idx: u8, vol_logs: f32) -> str {
+    if species_spec(species_idx).is_fungus {
+        return "falling_tree_fungus_start"
+    }
+    if vol_logs > 20.0f32 {
+        "falling_tree_big_start"
+    } else {
+        "falling_tree_medium_start"
+    }
+}
+
+/// Returns the falling-tree end/impact sound path (under `dynamictrees:`).
+pub fn falling_end_sound_path(species_idx: u8, vol_logs: f32, is_branch: bool, has_leaves: bool, in_water: bool) -> str {
+    let is_f: bool = species_spec(species_idx).is_fungus
+    if is_branch {
+        if in_water && has_leaves { return "falling_tree_small_hit_water" }
+        if is_f { return "falling_tree_fungus_small_end" }
+        if has_leaves { return "falling_tree_small_end" }
+        return "falling_tree_small_end_bare"
+    }
+    if is_f {
+        return "falling_tree_fungus_end"
+    }
+    if vol_logs > 20.0f32 {
+        "falling_tree_big_end"
+    } else {
+        "falling_tree_medium_end"
+    }
+}
+
+/// Returns the upstream falling-tree sound pitch clamped to `[0.5, 2.0]`.
+@budget(max_heap_allocs: 0)
+pub fn falling_sound_pitch(vol_logs: f32, is_branch: bool) -> f32 {
+    let v: f32 = if vol_logs < 0.25f32 { 0.25f32 } else { vol_logs }
+    let raw: f32 = if is_branch {
+        1.0f32 / v
+    } else if v > 20.0f32 {
+        25.0f32 / v
+    } else {
+        10.0f32 / (5.0f32 + v * 0.6f32)
+    }
+    clamp_f32(raw, 0.5f32, 2.0f32)
+}
+
+/// Returns `true` if `item_hash` is a vanilla axe (for stripping and `axeDamageMode`).
+pub fn is_vanilla_axe(item_hash: u64) -> bool {
+    item_hash == mc_hash("wooden_axe")
+        || item_hash == mc_hash("stone_axe")
+        || item_hash == mc_hash("copper_axe")
+        || item_hash == mc_hash("iron_axe")
+        || item_hash == mc_hash("golden_axe")
+        || item_hash == mc_hash("diamond_axe")
+        || item_hash == mc_hash("netherite_axe")
+}
+
+/// Returns `true` if `type_hash` is in `#dynamictrees:falling_tree_damage_immune`.
+pub fn is_falling_tree_damage_immune(type_hash: u64) -> bool {
+    type_hash == mc_hash("bee")
+        || type_hash == mc_hash("turtle")
+        || type_hash == mc_hash("allay")
+}

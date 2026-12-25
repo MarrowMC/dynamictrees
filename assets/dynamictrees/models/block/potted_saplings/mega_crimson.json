@@ -1,0 +1,412 @@
+{
+  "ambientocclusion": false,
+  "textures": {
+    "particle": "#cap",
+    "cap": "dynamictrees:block/mega_crimson_cap",
+    "stem": "dynamictrees:block/mega_crimson_cap"
+  },
+  "elements": [
+    {
+      "name": "Cap",
+      "from": [
+        5,
+        7,
+        5
+      ],
+      "to": [
+        11,
+        13,
+        11
+      ],
+      "rotation": {
+        "angle": 0,
+        "axis": "y",
+        "origin": [
+          -1,
+          0,
+          0
+        ]
+      },
+      "faces": {
+        "north": {
+          "uv": [
+            0.5,
+            5,
+            4.5,
+            8
+          ],
+          "texture": "#cap"
+        },
+        "east": {
+          "uv": [
+            0.5,
+            8.5,
+            4.5,
+            11.5
+          ],
+          "texture": "#cap"
+        },
+        "south": {
+          "uv": [
+            0.5,
+            5,
+            4.5,
+            8
+          ],
+          "texture": "#cap"
+        },
+        "west": {
+          "uv": [
+            0.5,
+            8.5,
+            4.5,
+            11.5
+          ],
+          "texture": "#cap"
+        },
+        "up": {
+          "uv": [
+            0.5,
+            0.5,
+            4.5,
+            4.5
+          ],
+          "texture": "#cap"
+        },
+        "down": {
+          "uv": [
+            5.5,
+            0.5,
+            9.5,
+            4.5
+          ],
+          "texture": "#cap"
+        }
+      }
+    },
+    {
+      "name": "Stem",
+      "from": [
+        6.875,
+        4,
+        6.875
+      ],
+      "to": [
+        9.125,
+        8,
+        9.125
+      ],
+      "rotation": {
+        "angle": 0,
+        "axis": "y",
+        "origin": [
+          0.5,
+          0,
+          0.5
+        ]
+      },
+      "faces": {
+        "north": {
+          "uv": [
+            6.5,
+            7,
+            8,
+            9.5
+          ],
+          "texture": "#cap"
+        },
+        "east": {
+          "uv": [
+            6.5,
+            7,
+            8,
+            9.5
+          ],
+          "texture": "#cap"
+        },
+        "south": {
+          "uv": [
+            6.5,
+            7,
+            8,
+            9.5
+          ],
+          "texture": "#cap"
+        },
+        "west": {
+          "uv": [
+            6.5,
+            7,
+            8,
+            9.5
+          ],
+          "texture": "#cap"
+        },
+        "up": {
+          "uv": [
+            6.5,
+            7,
+            8,
+            8.5
+          ],
+          "texture": "#cap"
+        },
+        "down": {
+          "uv": [
+            6.5,
+            8,
+            8,
+            9.5
+          ],
+          "texture": "#cap"
+        }
+      }
+    },
+    {
+      "name": "Brim_E",
+      "from": [
+        11,
+        7,
+        5
+      ],
+      "to": [
+        11.75,
+        9,
+        11
+      ],
+      "rotation": {
+        "angle": 0,
+        "axis": "y",
+        "origin": [
+          1,
+          0,
+          0
+        ]
+      },
+      "faces": {
+        "east": {
+          "uv": [
+            5.5,
+            5.5,
+            9.5,
+            6.5
+          ],
+          "texture": "#cap"
+        },
+        "up": {
+          "uv": [
+            5.5,
+            5.5,
+            9.5,
+            6
+          ],
+          "rotation": 90,
+          "texture": "#cap"
+        },
+        "down": {
+          "uv": [
+            5.5,
+            6,
+            9.5,
+            6.5
+          ],
+          "rotation": 270,
+          "texture": "#cap"
+        }
+      }
+    },
+    {
+      "name": "Brim_W",
+      "from": [
+        4.25,
+        7,
+        5
+      ],
+      "to": [
+        5,
+        9,
+        11
+      ],
+      "rotation": {
+        "angle": 0,
+        "axis": "y",
+        "origin": [
+          -1,
+          0,
+          1
+        ]
+      },
+      "faces": {
+        "west": {
+          "uv": [
+            5.5,
+            5.5,
+            9.5,
+            6.5
+          ],
+          "texture": "#cap"
+        },
+        "up": {
+          "uv": [
+            5.5,
+            5.5,
+            9.5,
+            6
+          ],
+          "rotation": 270,
+          "texture": "#cap"
+        },
+        "down": {
+          "uv": [
+            5.5,
+            6,
+            9.5,
+            6.5
+          ],
+          "rotation": 90,
+          "texture": "#cap"
+        }
+      }
+    },
+    {
+      "name": "Brim_S",
+      "from": [
+        4.25,
+        7,
+        11
+      ],
+      "to": [
+        11.75,
+        9,
+        11.75
+      ],
+      "rotation": {
+        "angle": 0,
+        "axis": "y",
+        "origin": [
+          1,
+          0,
+          1
+        ]
+      },
+      "faces": {
+        "east": {
+          "uv": [
+            5,
+            5.5,
+            5.5,
+            6.5
+          ],
+          "texture": "#cap"
+        },
+        "south": {
+          "uv": [
+            5,
+            5.5,
+            10,
+            6.5
+          ],
+          "texture": "#cap"
+        },
+        "west": {
+          "uv": [
+            9.5,
+            5.5,
+            10,
+            6.5
+          ],
+          "texture": "#cap"
+        },
+        "up": {
+          "uv": [
+            5,
+            5.5,
+            10,
+            6
+          ],
+          "rotation": 180,
+          "texture": "#cap"
+        },
+        "down": {
+          "uv": [
+            5,
+            6,
+            10,
+            6.5
+          ],
+          "rotation": 180,
+          "texture": "#cap"
+        }
+      }
+    },
+    {
+      "name": "Brim_N",
+      "from": [
+        4.25,
+        7,
+        4.25
+      ],
+      "to": [
+        11.75,
+        9,
+        5
+      ],
+      "rotation": {
+        "angle": 0,
+        "axis": "y",
+        "origin": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "faces": {
+        "north": {
+          "uv": [
+            5,
+            5.5,
+            10,
+            6.5
+          ],
+          "texture": "#cap"
+        },
+        "east": {
+          "uv": [
+            9.5,
+            5.5,
+            10,
+            6.5
+          ],
+          "texture": "#cap"
+        },
+        "west": {
+          "uv": [
+            5,
+            5.5,
+            5.5,
+            6.5
+          ],
+          "texture": "#cap"
+        },
+        "up": {
+          "uv": [
+            5,
+            5.5,
+            10,
+            6
+          ],
+          "texture": "#cap"
+        },
+        "down": {
+          "uv": [
+            5,
+            6,
+            10,
+            6.5
+          ],
+          "texture": "#cap"
+        }
+      }
+    }
+  ]
+}

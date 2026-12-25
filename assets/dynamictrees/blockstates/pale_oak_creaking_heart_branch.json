@@ -1,0 +1,1570 @@
+{
+  "multipart": [
+    {
+      "when": {
+        "radius": "1",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r1"
+      }
+    },
+    {
+      "when": {
+        "radius": "2",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r2"
+      }
+    },
+    {
+      "when": {
+        "radius": "3",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r3"
+      }
+    },
+    {
+      "when": {
+        "radius": "4",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r4"
+      }
+    },
+    {
+      "when": {
+        "radius": "5",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r5"
+      }
+    },
+    {
+      "when": {
+        "radius": "6",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r6"
+      }
+    },
+    {
+      "when": {
+        "radius": "7",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r7"
+      }
+    },
+    {
+      "when": {
+        "radius": "8",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r8"
+      }
+    },
+    {
+      "when": {
+        "radius": "9",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r9"
+      }
+    },
+    {
+      "when": {
+        "radius": "10",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r10"
+      }
+    },
+    {
+      "when": {
+        "radius": "11",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r11"
+      }
+    },
+    {
+      "when": {
+        "radius": "12",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r12"
+      }
+    },
+    {
+      "when": {
+        "radius": "13",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r13"
+      }
+    },
+    {
+      "when": {
+        "radius": "14",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r14"
+      }
+    },
+    {
+      "when": {
+        "radius": "15",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r15"
+      }
+    },
+    {
+      "when": {
+        "radius": "16",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r16"
+      }
+    },
+    {
+      "when": {
+        "radius": "17",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r17"
+      }
+    },
+    {
+      "when": {
+        "radius": "18",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r18"
+      }
+    },
+    {
+      "when": {
+        "radius": "19",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r19"
+      }
+    },
+    {
+      "when": {
+        "radius": "20",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r20"
+      }
+    },
+    {
+      "when": {
+        "radius": "21",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r21"
+      }
+    },
+    {
+      "when": {
+        "radius": "22",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r22"
+      }
+    },
+    {
+      "when": {
+        "radius": "23",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r23"
+      }
+    },
+    {
+      "when": {
+        "radius": "24",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_core_r24"
+      }
+    },
+    {
+      "when": {
+        "radius": "1",
+        "up": "true",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_sleeve_r1"
+      }
+    },
+    {
+      "when": {
+        "radius": "1",
+        "down": "true",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_sleeve_r1",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "2",
+        "up": "true",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_sleeve_r2"
+      }
+    },
+    {
+      "when": {
+        "radius": "2",
+        "down": "true",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_sleeve_r2",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "3",
+        "up": "true",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_sleeve_r3"
+      }
+    },
+    {
+      "when": {
+        "radius": "3",
+        "down": "true",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_sleeve_r3",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "4",
+        "up": "true",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_sleeve_r4"
+      }
+    },
+    {
+      "when": {
+        "radius": "4",
+        "down": "true",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_sleeve_r4",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "5",
+        "up": "true",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_sleeve_r5"
+      }
+    },
+    {
+      "when": {
+        "radius": "5",
+        "down": "true",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_sleeve_r5",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "6",
+        "up": "true",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_sleeve_r6"
+      }
+    },
+    {
+      "when": {
+        "radius": "6",
+        "down": "true",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_sleeve_r6",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "7",
+        "up": "true",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_sleeve_r7"
+      }
+    },
+    {
+      "when": {
+        "radius": "7",
+        "down": "true",
+        "hidden": "true"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/pale_oak_sleeve_r7",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "1",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r1"
+      }
+    },
+    {
+      "when": {
+        "radius": "2",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r2"
+      }
+    },
+    {
+      "when": {
+        "radius": "3",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r3"
+      }
+    },
+    {
+      "when": {
+        "radius": "4",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r4"
+      }
+    },
+    {
+      "when": {
+        "radius": "5",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r5"
+      }
+    },
+    {
+      "when": {
+        "radius": "6",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r6"
+      }
+    },
+    {
+      "when": {
+        "radius": "7",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r7"
+      }
+    },
+    {
+      "when": {
+        "radius": "8",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r8"
+      }
+    },
+    {
+      "when": {
+        "radius": "9",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r9"
+      }
+    },
+    {
+      "when": {
+        "radius": "10",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r10"
+      }
+    },
+    {
+      "when": {
+        "radius": "11",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r11"
+      }
+    },
+    {
+      "when": {
+        "radius": "12",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r12"
+      }
+    },
+    {
+      "when": {
+        "radius": "13",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r13"
+      }
+    },
+    {
+      "when": {
+        "radius": "14",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r14"
+      }
+    },
+    {
+      "when": {
+        "radius": "15",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r15"
+      }
+    },
+    {
+      "when": {
+        "radius": "16",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r16"
+      }
+    },
+    {
+      "when": {
+        "radius": "17",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r17"
+      }
+    },
+    {
+      "when": {
+        "radius": "18",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r18"
+      }
+    },
+    {
+      "when": {
+        "radius": "19",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r19"
+      }
+    },
+    {
+      "when": {
+        "radius": "20",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r20"
+      }
+    },
+    {
+      "when": {
+        "radius": "21",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r21"
+      }
+    },
+    {
+      "when": {
+        "radius": "22",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r22"
+      }
+    },
+    {
+      "when": {
+        "radius": "23",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r23"
+      }
+    },
+    {
+      "when": {
+        "radius": "24",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_core_r24"
+      }
+    },
+    {
+      "when": {
+        "radius": "1",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_sleeve_r1"
+      }
+    },
+    {
+      "when": {
+        "radius": "1",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_sleeve_r1",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "2",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_sleeve_r2"
+      }
+    },
+    {
+      "when": {
+        "radius": "2",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_sleeve_r2",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "3",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_sleeve_r3"
+      }
+    },
+    {
+      "when": {
+        "radius": "3",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_sleeve_r3",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "4",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_sleeve_r4"
+      }
+    },
+    {
+      "when": {
+        "radius": "4",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_sleeve_r4",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "5",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_sleeve_r5"
+      }
+    },
+    {
+      "when": {
+        "radius": "5",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_sleeve_r5",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "6",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_sleeve_r6"
+      }
+    },
+    {
+      "when": {
+        "radius": "6",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_sleeve_r6",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "7",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_sleeve_r7"
+      }
+    },
+    {
+      "when": {
+        "radius": "7",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "uprooted"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_uprooted_sleeve_r7",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "1",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r1"
+      }
+    },
+    {
+      "when": {
+        "radius": "2",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r2"
+      }
+    },
+    {
+      "when": {
+        "radius": "3",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r3"
+      }
+    },
+    {
+      "when": {
+        "radius": "4",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r4"
+      }
+    },
+    {
+      "when": {
+        "radius": "5",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r5"
+      }
+    },
+    {
+      "when": {
+        "radius": "6",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r6"
+      }
+    },
+    {
+      "when": {
+        "radius": "7",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r7"
+      }
+    },
+    {
+      "when": {
+        "radius": "8",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r8"
+      }
+    },
+    {
+      "when": {
+        "radius": "9",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r9"
+      }
+    },
+    {
+      "when": {
+        "radius": "10",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r10"
+      }
+    },
+    {
+      "when": {
+        "radius": "11",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r11"
+      }
+    },
+    {
+      "when": {
+        "radius": "12",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r12"
+      }
+    },
+    {
+      "when": {
+        "radius": "13",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r13"
+      }
+    },
+    {
+      "when": {
+        "radius": "14",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r14"
+      }
+    },
+    {
+      "when": {
+        "radius": "15",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r15"
+      }
+    },
+    {
+      "when": {
+        "radius": "16",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r16"
+      }
+    },
+    {
+      "when": {
+        "radius": "17",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r17"
+      }
+    },
+    {
+      "when": {
+        "radius": "18",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r18"
+      }
+    },
+    {
+      "when": {
+        "radius": "19",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r19"
+      }
+    },
+    {
+      "when": {
+        "radius": "20",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r20"
+      }
+    },
+    {
+      "when": {
+        "radius": "21",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r21"
+      }
+    },
+    {
+      "when": {
+        "radius": "22",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r22"
+      }
+    },
+    {
+      "when": {
+        "radius": "23",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r23"
+      }
+    },
+    {
+      "when": {
+        "radius": "24",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_core_r24"
+      }
+    },
+    {
+      "when": {
+        "radius": "1",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_sleeve_r1"
+      }
+    },
+    {
+      "when": {
+        "radius": "1",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_sleeve_r1",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "2",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_sleeve_r2"
+      }
+    },
+    {
+      "when": {
+        "radius": "2",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_sleeve_r2",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "3",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_sleeve_r3"
+      }
+    },
+    {
+      "when": {
+        "radius": "3",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_sleeve_r3",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "4",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_sleeve_r4"
+      }
+    },
+    {
+      "when": {
+        "radius": "4",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_sleeve_r4",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "5",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_sleeve_r5"
+      }
+    },
+    {
+      "when": {
+        "radius": "5",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_sleeve_r5",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "6",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_sleeve_r6"
+      }
+    },
+    {
+      "when": {
+        "radius": "6",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_sleeve_r6",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "7",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_sleeve_r7"
+      }
+    },
+    {
+      "when": {
+        "radius": "7",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "dormant"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_dormant_sleeve_r7",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "1",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r1"
+      }
+    },
+    {
+      "when": {
+        "radius": "2",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r2"
+      }
+    },
+    {
+      "when": {
+        "radius": "3",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r3"
+      }
+    },
+    {
+      "when": {
+        "radius": "4",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r4"
+      }
+    },
+    {
+      "when": {
+        "radius": "5",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r5"
+      }
+    },
+    {
+      "when": {
+        "radius": "6",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r6"
+      }
+    },
+    {
+      "when": {
+        "radius": "7",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r7"
+      }
+    },
+    {
+      "when": {
+        "radius": "8",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r8"
+      }
+    },
+    {
+      "when": {
+        "radius": "9",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r9"
+      }
+    },
+    {
+      "when": {
+        "radius": "10",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r10"
+      }
+    },
+    {
+      "when": {
+        "radius": "11",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r11"
+      }
+    },
+    {
+      "when": {
+        "radius": "12",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r12"
+      }
+    },
+    {
+      "when": {
+        "radius": "13",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r13"
+      }
+    },
+    {
+      "when": {
+        "radius": "14",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r14"
+      }
+    },
+    {
+      "when": {
+        "radius": "15",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r15"
+      }
+    },
+    {
+      "when": {
+        "radius": "16",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r16"
+      }
+    },
+    {
+      "when": {
+        "radius": "17",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r17"
+      }
+    },
+    {
+      "when": {
+        "radius": "18",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r18"
+      }
+    },
+    {
+      "when": {
+        "radius": "19",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r19"
+      }
+    },
+    {
+      "when": {
+        "radius": "20",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r20"
+      }
+    },
+    {
+      "when": {
+        "radius": "21",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r21"
+      }
+    },
+    {
+      "when": {
+        "radius": "22",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r22"
+      }
+    },
+    {
+      "when": {
+        "radius": "23",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r23"
+      }
+    },
+    {
+      "when": {
+        "radius": "24",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_core_r24"
+      }
+    },
+    {
+      "when": {
+        "radius": "1",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_sleeve_r1"
+      }
+    },
+    {
+      "when": {
+        "radius": "1",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_sleeve_r1",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "2",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_sleeve_r2"
+      }
+    },
+    {
+      "when": {
+        "radius": "2",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_sleeve_r2",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "3",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_sleeve_r3"
+      }
+    },
+    {
+      "when": {
+        "radius": "3",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_sleeve_r3",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "4",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_sleeve_r4"
+      }
+    },
+    {
+      "when": {
+        "radius": "4",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_sleeve_r4",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "5",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_sleeve_r5"
+      }
+    },
+    {
+      "when": {
+        "radius": "5",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_sleeve_r5",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "6",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_sleeve_r6"
+      }
+    },
+    {
+      "when": {
+        "radius": "6",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_sleeve_r6",
+        "x": 180
+      }
+    },
+    {
+      "when": {
+        "radius": "7",
+        "up": "true",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_sleeve_r7"
+      }
+    },
+    {
+      "when": {
+        "radius": "7",
+        "down": "true",
+        "hidden": "false",
+        "creaking_heart_state": "awake"
+      },
+      "apply": {
+        "model": "dynamictrees:block/branch/creaking_awake_sleeve_r7",
+        "x": 180
+      }
+    }
+  ]
+}
