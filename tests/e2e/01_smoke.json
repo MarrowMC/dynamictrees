@@ -721,6 +721,13 @@
     },
     {
       "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
       "path": "/act",
       "body": {
         "type": "cmd",
