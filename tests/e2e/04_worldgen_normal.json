@@ -321,6 +321,14 @@
       "method": "POST",
       "path": "/act",
       "body": {
+        "type": "cmd",
+        "text": "/forceload add 224 112 320 208"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
         "type": "teleport",
         "pos": [
           312.5,
@@ -333,24 +341,34 @@
       }
     },
     {
+      "type": "wait_state",
+      "field": "client.ready",
+      "value": true,
+      "timeout_ms": 30000,
+      "poll_ms": 50
+    },
+    {
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 45
+        "ticks": 60,
+        "timeout_ms": 30000
       }
     },
     {
       "method": "POST",
       "path": "/wait",
       "body": {
-        "ticks": 45
+        "ticks": 60,
+        "timeout_ms": 30000
       }
     },
     {
       "method": "POST",
       "path": "/wait",
       "body": {
-        "frames": 15
+        "frames": 30,
+        "timeout_ms": 30000
       }
     },
     {
@@ -365,6 +383,34 @@
       "file": "wg_04_taiga_vista_720p.png",
       "max_checker_edges": 0,
       "reject_blank": true
+    },
+    {
+      "type": "image_compare",
+      "a": "wg_04_taiga_vista_720p.png",
+      "b": "wg_04_taiga_vista_720p.png",
+      "roi_a": [
+        40,
+        280,
+        1160,
+        240
+      ],
+      "roi_b": [
+        80,
+        280,
+        1160,
+        240
+      ],
+      "min_delta_e": 0.03,
+      "max_ssim": 0.85,
+      "note": "Reject mostly-sky unloaded frames: with clear noon sky and clouds off, a 40px horizontal shift across the mid-lower vista band (y=280..520, below the pitch-24 horizon and above the bottom edge) cancels vertical sky gradients and requires textured terrain/forest detail."
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/forceload remove 224 112 320 208"
+      }
     },
     {
       "method": "POST",
