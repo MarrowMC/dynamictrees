@@ -1,4 +1,16 @@
 {
   "type": "marrow:custom_crafting",
-  "id": "dynamictrees:seed_conversion"
+  "id": "dynamictrees:seed_conversion",
+  "category": "misc",
+  "pattern": [
+    "BS"
+  ],
+  "key": {
+    "B": "dynamictrees:dirt_bucket",
+    "S": "minecraft:oak_sapling"
+  },
+  "result": {
+    "id": "dynamictrees:oak_seed",
+    "count": 1
+  }
 }

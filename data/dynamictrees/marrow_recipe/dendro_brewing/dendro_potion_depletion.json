@@ -1,0 +1,34 @@
+{
+  "type": "dynamictrees:dendro_brewing",
+  "duration_ticks": 400,
+  "inputs": [
+    {
+      "item": "dynamictrees:dendro_potion",
+      "count": 1,
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            2564892
+          ]
+        }
+      }
+    },
+    {
+      "item": "minecraft:slime_ball",
+      "count": 1
+    }
+  ],
+  "outputs": [
+    {
+      "item": "dynamictrees:dendro_potion",
+      "count": 1,
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            7781997
+          ]
+        }
+      }
+    }
+  ]
+}

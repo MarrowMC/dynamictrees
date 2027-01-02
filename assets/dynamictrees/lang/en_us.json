@@ -227,5 +227,6 @@
   "tooltip.dynamictrees.jo_code": "JoCode: %s",
   "tooltip.dynamictrees.roots_jo_code": "Roots JoCode: %s",
   "tooltip.dynamictrees.seed_life_span": "Seed Life Span: %s",
-  "tooltip.dynamictrees.species": "Species: %s"
+  "tooltip.dynamictrees.species": "Species: %s",
+  "category.dynamictrees.dendro_brewing": "Dendro Potion Brewing"
 }

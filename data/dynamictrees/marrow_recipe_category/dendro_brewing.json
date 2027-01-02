@@ -1,0 +1,11 @@
+{
+  "id": "dynamictrees:dendro_brewing",
+  "title_key": "category.dynamictrees.dendro_brewing",
+  "title": "Dendro Potion Brewing",
+  "icon": "dynamictrees:dendro_potion",
+  "workstations": [
+    "minecraft:brewing_stand"
+  ],
+  "layout": "brewing",
+  "sort_order": 10
+}
