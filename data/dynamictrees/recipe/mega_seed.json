@@ -1,4 +1,16 @@
 {
   "type": "marrow:custom_crafting",
-  "id": "dynamictrees:mega_seed"
+  "id": "dynamictrees:mega_seed",
+  "category": "misc",
+  "pattern": [
+    "SS",
+    "SS"
+  ],
+  "key": {
+    "S": "dynamictrees:spruce_seed"
+  },
+  "result": {
+    "id": "dynamictrees:mega_spruce_seed",
+    "count": 1
+  }
 }

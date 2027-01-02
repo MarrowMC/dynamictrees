@@ -420,3 +420,36 @@ test "DTS1 v2 persists Creaking hearts and queued drops, plus rooty_tint_rgba an
     let bad33: [u8; 6] = encode_c2s_config_set(33u8, 1i32)
     assert decode_c2s_config_set(bad33).is_none()
 }
+
+test "dendro_brewing colors and custom_crafting sample displays match evaluators" {
+    // Matches custom_model_data.colors in data/dynamictrees/marrow_recipe/dendro_brewing/*.json.
+    assert potion_rgb(POTION_BIOCHAR) == 2564892u32
+    assert potion_rgb(POTION_DEPLETION) == 7781997u32
+    assert potion_rgb(POTION_MEGA) == 14913565u32
+    assert potion_rgb(POTION_BURGEONING) == 11124414u32
+
+    let base: marrow.StackHandle = make_stack(dt_hash("dendro_potion"), 1i64, 0u32)
+    let b_dep: [marrow.StackHandle; 2] = [base, make_stack(mc_hash("slime_ball"), 1i64, 0u32)]
+    let b_meg: [marrow.StackHandle; 2] = [base, make_stack(mc_hash("brown_mushroom"), 1i64, 0u32)]
+    let b_bur: [marrow.StackHandle; 2] = [base, make_stack(mc_hash("bone_block"), 1i64, 0u32)]
+    assert eval_dendro_brewing(b_dep, POTION_BIOCHAR, mc_hash("slime_ball"), POTION_DEPLETION) == .Some(POTION_DEPLETION)
+    assert eval_dendro_brewing(b_meg, POTION_BIOCHAR, mc_hash("brown_mushroom"), POTION_MEGA) == .Some(POTION_MEGA)
+    assert eval_dendro_brewing(b_bur, POTION_BIOCHAR, mc_hash("bone_block"), POTION_BURGEONING) == .Some(POTION_BURGEONING)
+
+    // Sample shapedDisplay for seed_conversion ("BS": dirt_bucket + oak_sapling -> oak_seed).
+    let sc: [marrow.StackHandle; 2] = [
+        make_stack(dt_hash("dirt_bucket"), 1i64, 0u32),
+        make_stack(mc_hash("oak_sapling"), 1i64, 0u32),
+    ]
+    let .Some(sc_out) = eval_seed_conversion(sc, true) else { assert false; return }
+    assert stack_hash(sc_out.result) == dt_hash("oak_seed") && sc_out.result.amount == 1i64
+    assert stack_hash(sc_out.remainders[0u64]) == dt_hash("dirt_bucket")
+
+    // Sample shapedDisplay for mega_seed ("SS"/"SS": 4 spruce_seed -> mega_spruce_seed), plus jungle_seed.
+    let ss: marrow.StackHandle = make_stack(dt_hash("spruce_seed"), 1i64, 0u32)
+    let .Some(ms_out) = eval_mega_seed(2u8, 2u8, [ss, ss, ss, ss], true) else { assert false; return }
+    assert stack_hash(ms_out.result) == dt_hash("mega_spruce_seed") && ms_out.result.amount == 1i64
+    let js: marrow.StackHandle = make_stack(dt_hash("jungle_seed"), 1i64, 0u32)
+    let .Some(mj_out) = eval_mega_seed(2u8, 2u8, [js, js, js, js], true) else { assert false; return }
+    assert stack_hash(mj_out.result) == dt_hash("mega_jungle_seed") && mj_out.result.amount == 1i64
+}
